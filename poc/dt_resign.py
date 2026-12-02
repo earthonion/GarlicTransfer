@@ -73,7 +73,7 @@ from poc.dt_layout import (
     profile_root, metadata_file, root_manifest, entry_manifest, manifest_ids,
     read_manifest_entry, payload_directory, existing_payload,
 )
-from poc.dt_metadata import save_identity, optional_save_identity
+from poc.dt_metadata import save_identity, optional_save_identity, find_library_entry
 
 DEFAULT_SERVER_URL = "https://garlicsaves.com"
 
@@ -232,11 +232,29 @@ def _next_synthetic_id(root, metadata_path):
     return candidate
 
 
+def _require_wellformed(entry, identity):
+    """Check the manifest entry register_resigned_entry relies on: a non-empty list of dict
+    files, each with a non-empty name and a save path whose (title, user, slot) identity is
+    the console save's (so files[0]["path"] is safe and no foreign file is resigned)."""
+    files = entry.get("files") if isinstance(entry, dict) else None
+    if not isinstance(files, list) or not files:
+        raise ResignError("downloaded save manifest has no file list")
+    for item in files:
+        if not isinstance(item, dict) or not isinstance(item.get("file"), str) or not item["file"].strip():
+            raise ResignError("downloaded save manifest has a malformed file entry")
+        if optional_save_identity(item.get("path", "")) != identity:
+            raise ResignError("downloaded save manifest has a file from a different title, user or slot")
+
+
 def register_resigned_entry(root, metadata_path, entry_id, dest_user_id, resigned_bytes):
     """Write the resigned files + manifest + metadata.db row for a new entry."""
     root = profile_root(root)
-    title_id, _, _ = entry_owner(metadata_path, entry_id)
     _, entry = read_manifest_entry(root, entry_id)
+    # The title comes from the matched download, not the console row: the console
+    # entry ID may differ or have been reused, and the resigned copy must keep the
+    # title of the files it was made from. Matched entries share one identity and
+    # auto_resign_entry_if_needed has checked every file has a parseable path.
+    title_id = save_identity(entry["files"][0]["path"])[0]
     new_id = _next_synthetic_id(root, metadata_path)
 
     dest_dir = root / "Saves" / dest_user_id / title_id
@@ -386,7 +404,7 @@ def auto_resign_entry_if_needed(root, metadata_path, entry_id, dest_user_id, ser
     entry_id if one is already registered for this (title, destination)
     pair, or a brand-new entry_id for a freshly resigned copy otherwise.
     """
-    title_id, owner, _ = entry_owner(metadata_path, entry_id)
+    title_id, owner, source_path = entry_owner(metadata_path, entry_id)
     if owner.lower() == dest_user_id.lower():
         return entry_id
     if not title_id.startswith("PPSA"):
@@ -395,6 +413,15 @@ def auto_resign_entry_if_needed(root, metadata_path, entry_id, dest_user_id, ser
         )
 
     root = profile_root(root)
+    # Console entry IDs change between snapshots; find the download by identity.
+    identity = save_identity(source_path, is_directory=True)
+    try:
+        entry_id = find_library_entry(root, identity, strict=True)
+    except ValueError as exc:  # duplicate downloads with identical timestamps
+        raise ResignError(str(exc)) from exc
+    if entry_id is None:
+        raise ResignError(f"no downloaded {title_id} save for user {owner} in {root}")
+    _require_wellformed(read_manifest_entry(root, entry_id)[1], identity)
     existing = find_existing_resigned_entry(root, metadata_path, title_id, dest_user_id, entry_id)
     if existing is not None:
         return existing

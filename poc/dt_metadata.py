@@ -483,22 +483,13 @@ def resolve_upload_layout(row, upload_entry, user_id, candidate_rows):
     return title_id, layout
 
 
-def load_selected_manifest(assets, entry_id, source_metadata, user_id):
-    """Match save to console entry."""
-    if entry_id is None:
-        return load_manifest(assets, None, expected_user_id=user_id)
-    db = sqlite3.connect(source_metadata)
-    try:
-        row = db.execute(
-            "SELECT path FROM dir_entry_info_tbl WHERE id = ? AND target_type = 3", (entry_id,)
-        ).fetchone()
-    finally:
-        db.close()
-    if row is None:
-        return load_manifest(assets, entry_id, expected_user_id=user_id)
-    identity = optional_save_identity(row[0], is_directory=True)
-    if identity is None:
-        return load_manifest(assets, entry_id, expected_user_id=user_id)
+def find_library_entry(assets, identity, strict=False):
+    """Library entry ID of the downloaded save with this full identity, or None.
+
+    Console entry IDs change between metadata snapshots, so saves are matched by
+    (title, user, slot). With duplicate downloads the newest one wins. With
+    ``strict`` a tie on the newest manifest timestamp raises instead of guessing.
+    """
     assets = Path(assets).expanduser()
     matches = []
     for local_id in manifest_ids(assets):
@@ -522,8 +513,32 @@ def load_selected_manifest(assets, entry_id, source_metadata, user_id):
         path = entry_manifest(assets, local_id)
         return path.stat().st_mtime_ns if path.is_file() else 0
 
-    if matches:
-        local_id = max(matches, key=lambda value: (downloaded_at(value), value))
+    if strict and len(matches) > 1:
+        newest = max(downloaded_at(value) for value in matches)
+        tied = sorted(value for value in matches if downloaded_at(value) == newest)
+        if len(tied) > 1:
+            raise ValueError(f"downloads {tied} of this save have identical timestamps; remove the stale copy")
+    return max(matches, key=lambda value: (downloaded_at(value), value)) if matches else None
+
+
+def load_selected_manifest(assets, entry_id, source_metadata, user_id):
+    """Match save to console entry."""
+    if entry_id is None:
+        return load_manifest(assets, None, expected_user_id=user_id)
+    db = sqlite3.connect(source_metadata)
+    try:
+        row = db.execute(
+            "SELECT path FROM dir_entry_info_tbl WHERE id = ? AND target_type = 3", (entry_id,)
+        ).fetchone()
+    finally:
+        db.close()
+    if row is None:
+        return load_manifest(assets, entry_id, expected_user_id=user_id)
+    identity = optional_save_identity(row[0], is_directory=True)
+    if identity is None:
+        return load_manifest(assets, entry_id, expected_user_id=user_id)
+    local_id = find_library_entry(assets, identity)
+    if local_id is not None:
         return load_manifest(assets, local_id, expected_user_id=user_id)
     return load_manifest(assets, entry_id, expected_user_id=user_id)
 
