@@ -24,7 +24,7 @@ let selectedMacPython = null;
 
 function usableMacPython(python) {
   const result = spawnSync(python, [
-    '-c', 'import sys; assert sys.version_info >= (3, 10); import cryptography',
+    '-c', 'import sys; assert sys.version_info >= (3, 10); import cryptography, psutil; from cryptography.hazmat.primitives import cmac; psutil.net_if_addrs()',
   ], { stdio: 'ignore', timeout: 5000, windowsHide: true });
   return result.status === 0;
 }
@@ -37,14 +37,16 @@ function pythonBin() {
   }
   if (process.platform === 'darwin') {
     if (selectedMacPython) return selectedMacPython;
+    const nativeBundled = path.join(resourceRoot, 'python', process.arch, 'bin', 'python3');
     const bundled = path.join(resourceRoot, 'python', 'bin', 'python3');
     const candidates = [
+      nativeBundled,
       bundled,
       '/opt/homebrew/bin/python3', '/usr/local/bin/python3',
       'python3', 'python3.14', 'python3.13', 'python3.12', 'python3.11', 'python3.10',
     ];
     for (const candidate of new Set(candidates)) {
-      if (candidate === bundled && !fs.existsSync(bundled)) continue;
+      if ([nativeBundled, bundled].includes(candidate) && !fs.existsSync(candidate)) continue;
       if (usableMacPython(candidate)) {
         selectedMacPython = candidate;
         return selectedMacPython;

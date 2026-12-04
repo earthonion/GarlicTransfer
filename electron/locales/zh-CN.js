@@ -623,6 +623,7 @@
     "Authorized{0}. This installation has its own credential.": "授权成功{0}。此安装已获得独立凭据。",
     " as {0}": "（账号 {0}）",
     "Authorization failed: {0}": "授权失败：{0}",
+    'Could not open the default browser. Copy the link below into your browser to authorize. The code expires in {0} minutes.': '无法打开默认浏览器。请复制下方链接到浏览器中完成授权，授权码将在 {0} 分钟后失效。',
     "Try again": "重试",
     "Download backend exited ({0}).": "下载后端已退出（{0}）。",
     "Pairing saved for this PS5. Return to its home screen, then browse saves.": "已保存这台 PS5 的配对。请返回主机主界面，再浏览存档。",

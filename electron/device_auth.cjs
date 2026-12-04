@@ -20,6 +20,8 @@ async function authorizeDevice({
   proxyUrl = '',
   name = 'GarlicTransfer installation',
   onPending,
+  openExternal,
+  onBrowserOpenFailed,
   fetchImpl = (url, options) => fetchRemote(url, options, proxyUrl),
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
   timeoutMs = 10 * 60 * 1000,
@@ -39,11 +41,20 @@ async function authorizeDevice({
   if (!['http:', 'https:'].includes(verificationUrl.protocol)) {
     throw new Error('GarlicSaves returned an unsafe authorization URL');
   }
-  if (onPending) await onPending({
+  const pending = {
     userCode: created.user_code,
     verificationUri: created.verification_uri,
     expiresIn: created.expires_in,
-  });
+  };
+  if (onPending) await onPending(pending);
+  if (openExternal) {
+    try { await openExternal(pending.verificationUri); }
+    catch (error) {
+      // Opening a browser is optional: the user can approve the same code by
+      // copying the link. Keep polling instead of failing the authorization.
+      if (onBrowserOpenFailed) await onBrowserOpenFailed(pending, error);
+    }
+  }
 
   const deadline = Date.now() + timeoutMs;
   const interval = Math.max(3000, Number(created.interval || 3) * 1000);

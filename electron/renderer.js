@@ -1534,15 +1534,20 @@ window.saveTransfer.onDeviceEvent?.(detail => {
     showAuthorizationRequired();
     return;
   }
-  if (detail?.type === 'pending') {
+  if (detail?.type === 'pending' || detail?.type === 'browser-open-failed') {
+    const browserFailed = detail.type === 'browser-open-failed';
+    const expiresInMinutes = Math.ceil((detail.expiresIn || 600) / 60);
+    const manualAuthorization = uiText`Could not open the default browser. Copy the link below into your browser to authorize. The code expires in ${expiresInMinutes} minutes.`;
     controls.deviceAuthUrl.value = detail.verificationUri;
     controls.deviceAuthCode.textContent = detail.userCode;
     controls.deviceAuthFallback.hidden = false;
-    controls.deviceAuthStatus.textContent = uiText`Approve the request in your browser. The code expires in ${Math.ceil((detail.expiresIn || 600) / 60)} minutes.`;
+    controls.deviceAuthStatus.textContent = browserFailed ? manualAuthorization
+      : uiText`Approve the request in your browser. The code expires in ${expiresInMinutes} minutes.`;
     controls.authorizationUrl.value = detail.verificationUri;
     controls.authorizationCode.textContent = detail.userCode;
     controls.authorizationFallback.hidden = false;
-    controls.authorizationDescription.textContent = uiText`Authorize in your browser. If your browser doesn't open, copy the link below. The code expires in ${Math.ceil((detail.expiresIn || 600) / 60)} minutes.`;
+    controls.authorizationDescription.textContent = browserFailed ? manualAuthorization
+      : uiText`Authorize in your browser. If your browser doesn't open, copy the link below. The code expires in ${expiresInMinutes} minutes.`;
   }
 });
 controls.authorizeDeviceBtn.addEventListener('click', async () => {
@@ -1559,8 +1564,9 @@ controls.authorizeDeviceBtn.addEventListener('click', async () => {
     controls.deviceAuthStatus.textContent = uiText`Authorized${result.authorizedUser ? uiText` as ${result.authorizedUser}` : ''}. This installation has its own credential.`;
     controls.authorizationModal.close();
   } catch (error) {
-    controls.deviceAuthStatus.textContent = uiText`Authorization failed: ${error.message}`;
-    if (controls.authorizationModal.open) controls.authorizationDescription.textContent = uiText`Authorization failed: ${error.message}`;
+    const message = uiText(String(error.message || error).replace(/^Error invoking remote method ['"]device:authorize['"]: (?:Error: )?/, ''));
+    controls.deviceAuthStatus.textContent = uiText`Authorization failed: ${message}`;
+    if (controls.authorizationModal.open) controls.authorizationDescription.textContent = uiText`Authorization failed: ${message}`;
   } finally {
     deviceAuthorizationPending = false;
     controls.authorizeDeviceBtn.disabled = false;

@@ -1088,9 +1088,14 @@ ipcMain.handle('device:authorize', async (_event, options) => {
       serverUrl,
       proxyUrl,
       name: settings.uploadDisplayName || 'GarlicTransfer installation',
-      onPending: async detail => {
+      onPending: detail => {
         if (window && !window.isDestroyed()) window.webContents.send('device:event', { type: 'pending', ...detail });
-        await shell.openExternal(detail.verificationUri);
+      },
+      openExternal: uri => shell.openExternal(uri),
+      onBrowserOpenFailed: (detail, error) => {
+        if (window && !window.isDestroyed()) window.webContents.send('device:event', { type: 'browser-open-failed', ...detail });
+        const code = String(error?.message || '').match(/0x[0-9a-f]+/i)?.[0];
+        send('log', { message: `[authorization] Could not open the default browser${code ? ` (${code})` : ''}. Copy the authorization link into a browser to continue.` });
       },
     });
     saveSettings({ ...loadSettings(), serverUrl, proxyUrl, ...result });

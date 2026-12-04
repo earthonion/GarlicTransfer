@@ -66,14 +66,19 @@ jobs:
 
   build-macos:
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Bundle portable macOS Python and dependencies
+        run: python build/bundle_macos_python.py
       - run: npm ci
-      - run: npx electron-builder --mac --publish never
+      - run: npx electron-builder --mac --publish never --config electron-builder.macos.cjs
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - uses: actions/upload-artifact@v4
@@ -87,6 +92,41 @@ jobs:
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash .github/scripts/publish-forgejo.sh dist/*.dmg
+
+  smoke-macos:
+    if: ${{ github.server_url == 'https://github.com' }}
+    needs: build-macos
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos
+          path: installer
+      - name: Verify relocated DMG application on ${{ matrix.arch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mount="$RUNNER_TEMP/garlic-dmg"
+          relocated="$RUNNER_TEMP/Relocated GarlicTransfer"
+          mkdir -p "$mount" "$relocated"
+          dmg=$(find installer -name '*.dmg' -type f -print -quit)
+          test -n "$dmg"
+          hdiutil attach "$dmg" -mountpoint "$mount" -nobrowse -readonly
+          trap 'hdiutil detach "$mount" || true' EXIT
+          ditto "$mount/GarlicTransfer.app" "$relocated/GarlicTransfer.app"
+          python build/verify_macos_bundle.py "$relocated/GarlicTransfer.app" --arch '${{ matrix.arch }}'
 
   build-android:
     runs-on: ubuntu-latest
@@ -143,7 +183,7 @@ jobs:
 
   release:
     if: ${{ github.server_url == 'https://github.com' && startsWith(github.ref, 'refs/tags/v') }}
-    needs: [build-linux, build-windows, build-macos, build-android, smoke-windows]
+    needs: [build-linux, build-windows, build-macos, build-android, smoke-windows, smoke-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write

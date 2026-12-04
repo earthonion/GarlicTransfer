@@ -14,3 +14,4 @@ out/
 poc/bin/
 .DS_Store
 build/python/
+build/macos-python/
