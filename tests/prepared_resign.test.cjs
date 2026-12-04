@@ -7,6 +7,7 @@ const Module = require('node:module');
 const http = require('node:http');
 const { EventEmitter } = require('node:events');
 const { execFileSync } = require('node:child_process');
+const { SaveTemps } = require('../electron/save_temps.cjs');
 const { LocalPcStore } = require('../electron/local_pc.cjs');
 const { LocalFolderStore } = require('../electron/local_folder.cjs');
 const { inspectInputs } = require('../electron/save_platform.cjs');
@@ -71,6 +72,7 @@ function sender() {
 async function fixture(t, { platform = 'ps5', localFolder = false, batch = false, remote = false, pause = false,
   sameTitle = false, collision = false, deferredNativeDialog = false } = {}) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'garlic-prepared-resign-')));
+  const temporaryRoot = path.join(root, 'system-temp');
   const storage = path.join(root, 'library'), saves = path.join(storage, 'Saves');
   const title = platform === 'ps4' ? 'CUSA12345' : 'PPSA12345', name = 'sdimg_SAVE';
   await fs.mkdir(path.join(saves, OWNER, title), { recursive: true });
@@ -148,7 +150,7 @@ async function fixture(t, { platform = 'ps5', localFolder = false, batch = false
   const api = loaded.exports, handlers = new Map(), owner = sender(), stranger = sender();
   const state = { saves };
   api.registerSaveEditor({ ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
-    app: { getPath: () => path.join(root, 'userdata') },
+    app: { getPath: name => name === 'temp' ? temporaryRoot : path.join(root, 'userdata') },
     dialog: { showSaveDialog: async options => {
       dialogs.push(options);
       if (dialogState.deferred) return new Promise(resolve => dialogState.pending.push(resolve));
@@ -175,7 +177,7 @@ async function fixture(t, { platform = 'ps5', localFolder = false, batch = false
     entryId: localFolder ? 'LocalFolder/unknown.zip' : `${OWNER}/${title}`, filename: localFolder ? 'unknown.zip' : name,
     accountId: TARGET, useRemoteOracle: remote, oracleHost: '127.0.0.1', serverUrl, workerKey: remote ? 'synthetic-worker-key' : '' };
   return { root, saves, storage, title, name, source, original, options, api, call, owner, stranger, state,
-    calls, remoteCalls, remoteErrors, dialogs, dialogState, targetPaths, temp: path.join(root, 'userdata', 'save-editor') };
+    calls, remoteCalls, remoteErrors, dialogs, dialogState, targetPaths, temp: SaveTemps.system(temporaryRoot).root };
 }
 
 // Function = Wait for Dialog

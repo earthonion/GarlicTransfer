@@ -8,6 +8,7 @@ const { createRequire } = require('node:module');
 const { EventEmitter } = require('node:events');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
+const { SaveTemps } = require('../electron/save_temps.cjs');
 const { LocalPcStore } = require('../electron/local_pc.cjs');
 const { makeSfo } = require('./fixtures/sfo.cjs');
 const { inspectExternalWorkspace } = require('../electron/external_save.cjs');
@@ -34,7 +35,9 @@ async function makeSave(folder, title, owner, image) {
 // Function = Run Editor
 async function fixture(t) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'garlic-external-flow-')));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const temporaryRoot = path.join(root, 'system-temp');
+  let api;
+  t.after(async () => { await api?.stopSaveJobs(); await fs.rm(root, { recursive: true, force: true }); });
   const localRoot = path.join(root, 'Saves');
   await fs.mkdir(localRoot);
   const pcStore = new LocalPcStore({ stateFile: path.join(root, 'local.json'),
@@ -58,9 +61,10 @@ async function fixture(t) {
   });
   vm.runInContext(await fs.readFile(editor, 'utf8'), context, { filename: editor });
   const routes = new Map();
-  context.module.exports.registerSaveEditor({
+  api = context.module.exports;
+  api.registerSaveEditor({
     ipcMain: { handle: (channel, handler) => routes.set(channel, handler) },
-    app: { getPath: () => root }, dialog: { showSaveDialog: async () => ({ canceled: false, filePath: exported }) },
+    app: { getPath: name => name === 'temp' ? temporaryRoot : path.join(root, 'userdata') }, dialog: { showSaveDialog: async () => ({ canceled: false, filePath: exported }) },
     python, resourceRoot: project, workDir: project, pcStore, ensureLocalWorker: async () => {}, titleName: id => id,
   });
   const sender = Object.assign(new EventEmitter(), { isDestroyed: () => false, send() {} });
@@ -68,7 +72,7 @@ async function fixture(t) {
   const commit = (temporaryId, extra = {}) => call('encrypt-external', {
     temporaryId, localRoot, useCurrentAccount: true, useRemoteOracle: false, oracleHost: '127.0.0.1', ...extra,
   });
-  return { root, localRoot, exported, calls, call, commit, pcStore };
+  return { root, temp: SaveTemps.system(temporaryRoot).root, localRoot, exported, calls, call, commit, pcStore };
 }
 
 test('edits go to the worker, exported ZIP and SFO-selected Local PC game without overwriting an existing slot', async t => {
@@ -193,7 +197,7 @@ test('changing Save storage rejects a stale destination before the worker runs',
   assert.equal(missing.reason, 'unavailable');
   assert.equal(f.calls.length, 0);
   await f.call('release-temporary', temporaryId);
-  assert.deepEqual(await fs.readdir(path.join(f.root, 'save-editor')), []);
+  assert.deepEqual(await fs.readdir(f.temp), []);
 });
 
 test('external saves scan once per operation, unwrap their tree and ignore renderer scan data', async t => {

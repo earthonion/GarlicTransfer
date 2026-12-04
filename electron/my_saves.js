@@ -101,7 +101,6 @@ let storageInventory = { root: '', entries: [], users: [], warnings: [] };
 let storageRequest = 0;
 let selectedLocalSave = null;
 let decryptedWorkspace = null;
-let decryptedArchive = null;
 let decryptedTemporaryId = null;
 let encryptToSaveStorage = false;
 let workspaceDetails = null;
@@ -505,11 +504,16 @@ async function runMyOperation(action) {
   }
 }
 
+// Function = Check Save Request
+function saveRequestCurrent(cancellation) {
+  return !accountClosing && cancellation === myCancellationSequence;
+}
+
 // Function = Save Confirmation
 async function confirmSaveAction(message) {
   const cancellation = myCancellationSequence;
   const confirmed = await confirmAction(message);
-  return confirmed && cancellation === myCancellationSequence;
+  return confirmed && saveRequestCurrent(cancellation);
 }
 
 // Function = Save Cancellation
@@ -714,11 +718,10 @@ async function decryptGame(snapshot, exporting) {
       : 'Close the current decrypted files and decrypt this game’s saves?')) return;
     const selection = gameSelection(snapshot);
     myStatus(uiText('Decrypting the game’s saves…'));
-    const result = await window.saveEditor.decryptSelection({ ...selection, ...saveJobOptions() });
+    const result = await openSaveWorkspace(window.saveEditor.decryptSelection({ ...selection, ...saveJobOptions() }));
     if (!result) return;
-    await openSaveWorkspace(result, false, false);
     if (exporting) {
-      const destination = await window.saveEditor.downloadArchive(result.archivePath);
+      const destination = await exportDecryptedWorkspace();
       if (destination) { await closeMyWorkspace(true); myStatus(uiText`Decrypted saves exported to ${destination}`); }
     } else myStatus(uiText('The game’s saves are decrypted. Select a file to edit.'));
   });
@@ -1402,6 +1405,7 @@ async function deleteWorkspaceFile(file) {
   renderWorkspace();
 }
 
+// Function = Close Workspace
 async function closeMyWorkspace(confirmed = false) {
   if ((editorDirty || workspaceModified) && confirmed !== true
     && !await confirmSaveAction('Discard changes that have not been encrypted and close the decrypted files?')) return;
@@ -1409,7 +1413,6 @@ async function closeMyWorkspace(confirmed = false) {
   decryptedTemporaryId = null;
   encryptToSaveStorage = false;
   decryptedWorkspace = null;
-  decryptedArchive = null;
   workspaceDetails = null;
   hideEditorWindow();
   closeReRegion();
@@ -1425,30 +1428,39 @@ async function closeMyWorkspace(confirmed = false) {
   myControls.workspaceBatchAccountId.hidden = true;
   goToLibraryStep(selectedLocalSave ? 1 : 0);
   myStatus(selectedLocalSave ? uiText('Decrypted files closed. Your original save is still selected.') : uiText('Decrypted files closed.'));
-  void releaseSaveTemporary(temporaryId);
+  await releaseSaveTemporary(temporaryId);
 }
 
-async function decryptInputs(inputs, { external = false } = {}) {
-  if (!inputs.length) return false;
+// Function = Decrypt Inputs
+async function decryptInputs(inputSelection, { external = false } = {}) {
+  const cancellation = myCancellationSequence;
+  const inputs = await inputSelection;
+  if (!inputs.length || !saveRequestCurrent(cancellation)) return false;
   if (decryptedWorkspace && !await confirmSaveAction(workspaceModified || editorDirty
     ? 'Discard changes that have not been encrypted and decrypt another save?'
     : 'Close the current decrypted files before decrypting another save?')) return false;
   myStatus(uiText('Decrypting your save…'));
-  const result = await window.saveEditor.run({
+  const opened = await openSaveWorkspace(window.saveEditor.run({
     operation: 'decrypt',
     inputs,
     ...(!external && savePlatform(selectedLocalSave?.entry) ? { platform: savePlatform(selectedLocalSave.entry) } : {}),
     ...saveJobOptions(),
-  });
-  if (!result) return false;
-  await openSaveWorkspace(result, external, false);
+  }), { external });
+  if (!opened) return false;
   myStatus(uiText('Your save is decrypted. Select a file to edit, or export the decrypted ZIP.'));
   myLog('Decrypted files are ready to edit.');
   return true;
 }
 
-// Function = Open Editor
-async function openSaveWorkspace(result, external, saveToStorage) {
+// Function = Open Workspace
+async function openSaveWorkspace(pending, { external = false, saveToStorage = false } = {}) {
+  const cancellation = myCancellationSequence;
+  const result = await pending;
+  if (!result) return null;
+  if (!saveRequestCurrent(cancellation)) {
+    if (result.temporaryId !== decryptedTemporaryId) await releaseSaveTemporary(result.temporaryId);
+    return null;
+  }
   const previousTemporaryId = decryptedTemporaryId;
   decryptedTemporaryId = result.temporaryId || null;
   encryptToSaveStorage = saveToStorage;
@@ -1457,7 +1469,6 @@ async function openSaveWorkspace(result, external, saveToStorage) {
     myControls.selectedSavePanel.hidden = true;
   }
   decryptedWorkspace = result.workspace;
-  decryptedArchive = saveToStorage ? result.workspace : result.archivePath;
   workspaceDetails = result.info;
   hideEditorWindow();
   closeReRegion();
@@ -1466,20 +1477,21 @@ async function openSaveWorkspace(result, external, saveToStorage) {
   workspaceModified = false;
   renderWorkspace();
   if (previousTemporaryId !== decryptedTemporaryId) await releaseSaveTemporary(previousTemporaryId);
+  return saveRequestCurrent(cancellation) ? result : null;
 }
 
 // Function = Open Decrypted Save
 async function openExternalEncrypt(droppedPath) {
   const opened = await runMyOperation(async () => {
+    const cancellation = myCancellationSequence;
     const input = droppedPath || await window.saveEditor.chooseSaveZip();
-    if (!input) return false;
+    if (!input || !saveRequestCurrent(cancellation)) return false;
     if (decryptedWorkspace && !await confirmSaveAction(editorDirty || workspaceModified
       ? 'Discard changes that have not been encrypted and open another save?'
       : 'Close the current decrypted files and open another save?')) return false;
     myStatus(uiText('Opening decrypted save…'));
-    const result = await window.saveEditor.prepareExternalEncrypt(input);
+    const result = await openSaveWorkspace(window.saveEditor.prepareExternalEncrypt(input), { external: true, saveToStorage: true });
     if (!result) return false;
-    await openSaveWorkspace(result, true, true);
     myStatus(uiText('Edit your save, then use Save & encrypt to write it to Save storage.'));
     return true;
   });
@@ -1539,12 +1551,9 @@ document.getElementById('openLocalFolderBtn').addEventListener('click', () => ru
   await refreshMySaves(storageInventory);
 }));
 
-// Function Decrypt Another Save
+// Function = Decrypt Another Save
 function decryptAnotherSave(droppedPath) {
-  return runMyOperation(async () => {
-    const inputs = droppedPath ? [droppedPath] : await window.saveEditor.chooseInput();
-    await decryptInputs(inputs, { external: true });
-  });
+  return runMyOperation(() => decryptInputs(droppedPath ? [droppedPath] : window.saveEditor.chooseInput(), { external: true }));
 }
 myControls.decryptExternalBtn.addEventListener('click', () => decryptAnotherSave());
 
@@ -1639,7 +1648,7 @@ window.GarlicUiActions.register('encrypt-current-save', () => themeSaveAction(()
           : uiText('This item has no local file path. Drop it from your file manager.'));
         return;
       }
-      if (decrypt) void runMyOperation(() => decryptInputs([file.path], { external: true }));
+      if (decrypt) void decryptAnotherSave(file.path);
       else void openExternalEncrypt(file.path);
     });
   }
@@ -1657,8 +1666,7 @@ window.GarlicUiActions.register('encrypt-current-save', () => themeSaveAction(()
 
 myControls.mySaveDecryptBtn.addEventListener('click', () => runMyOperation(async () => {
   if (!selectedLocalSave) return;
-  const inputs = await window.saveEditor.localFile(localSaveOptions());
-  await decryptInputs(inputs);
+  await decryptInputs(window.saveEditor.localFile(localSaveOptions()));
 }));
 
 async function uploadCurrentSave() {
@@ -1729,13 +1737,19 @@ document.addEventListener('click', (event) => {
   if (!event.target.closest('.dropdown')) closeExportMenu();
 });
 
-myControls.decryptExportBtn.addEventListener('click', () => runMyOperation(async () => {
+// Function = Export Workspace
+function exportDecryptedWorkspace() {
+  if (!decryptedWorkspace) return null;
+  if (encryptToSaveStorage) return window.saveEditor.downloadArchive(decryptedWorkspace);
+  return decryptedTemporaryId ? window.saveEditor.exportDecrypted(decryptedTemporaryId) : null;
+}
+
+// Function = Decrypt and Export
+myControls.decryptExportBtn.addEventListener('click', () => runMyOperation(async function decryptAndExportSave() {
   closeExportMenu();
   if (!selectedLocalSave) return;
-  const inputs = await window.saveEditor.localFile(localSaveOptions());
-  if (!await decryptInputs(inputs)) return;
-  if (!decryptedArchive) return;
-  const destination = await window.saveEditor.downloadArchive(decryptedArchive);
+  if (!await decryptInputs(window.saveEditor.localFile(localSaveOptions()))) return;
+  const destination = await exportDecryptedWorkspace();
   if (destination) {
     await closeMyWorkspace();
     myStatus(uiText`Decrypted save exported to ${destination}`);
@@ -1970,9 +1984,9 @@ myControls.resignMoveBtn.addEventListener('click', () => finishResign('move'));
 myControls.cancelResignResultBtn.addEventListener('click', () => discardResignResult());
 myControls.readyResignDialog.addEventListener('cancel', event => { event.preventDefault(); void discardResignResult(); });
 
-myControls.exportDecryptedBtn.addEventListener('click', () => runMyOperation(async () => {
-  if (!decryptedArchive) return;
-  const destination = await window.saveEditor.downloadArchive(decryptedArchive);
+// Function = Export Edited ZIP
+myControls.exportDecryptedBtn.addEventListener('click', () => runMyOperation(async function exportEditedZip() {
+  const destination = await exportDecryptedWorkspace();
   if (destination) myStatus(uiText`Decrypted ZIP exported to ${destination}`);
 }));
 

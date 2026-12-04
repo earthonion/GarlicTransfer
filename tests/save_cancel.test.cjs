@@ -36,13 +36,13 @@ async function waitForFile(directory, matches) {
 // Function Cancel Fixture
 async function fixture(t, { pack, worker, ensure } = {}) {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'garlic-save-cancel-'));
-  t.after(() => fsp.rm(root, { recursive: true, force: true }));
+  let store;
+  t.after(async () => { await store?.close(); await fsp.rm(root, { recursive: true, force: true }); });
   const source = path.join(root, 'sdimg_DATA');
   const output = path.join(root, 'export.zip');
   await fsp.writeFile(source, 'original source save');
   await fsp.writeFile(output, 'previous export');
   const calls = { zip: [], helper: [], worker: [] };
-  let store;
   class CapturedTemps extends SaveTemps {
     constructor(base) { super(base); store = this; }
   }
@@ -89,9 +89,10 @@ async function fixture(t, { pack, worker, ensure } = {}) {
   const handlers = new Map();
   const sender = { isDestroyed: () => false, send() {} };
   const userDataRoot = path.join(root, 'settings');
+  const temporaryRoot = path.join(root, 'system-temp');
   context.module.exports.registerSaveEditor({
     ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
-    app: { getPath: () => userDataRoot }, dialog: {}, shell: {}, python: 'fixture-python',
+    app: { getPath: name => name === 'temp' ? temporaryRoot : userDataRoot }, dialog: {}, shell: {}, python: 'fixture-python',
     resourceRoot: root, workDir: root,
     ensureLocalWorker: async host => { calls.helper.push(host); return ensure?.(host); },
   });
@@ -126,7 +127,7 @@ test('app shutdown cancels a save job, waits for cleanup and blocks new save job
   assert.equal(stopped, true);
   assert.equal(await fsp.readFile(f.source, 'utf8'), 'original source save');
   assert.equal(await fsp.readFile(f.output, 'utf8'), 'previous export');
-  assert.deepEqual(await fsp.readdir(path.join(f.userDataRoot, 'save-editor')), []);
+  assert.deepEqual(await fsp.readdir(f.store.root), []);
 });
 
 test('app shutdown without an active save still prevents a late save job', async t => {
@@ -169,7 +170,7 @@ test('cancel waits for the packing child to close and preserves workspace leases
   await rejected;
   assert.equal(await canceled, true);
   assert.equal(fs.existsSync(owned.directory), false);
-  assert.deepEqual(await fsp.readdir(path.join(f.userDataRoot, 'save-editor')), []);
+  assert.deepEqual(await fsp.readdir(f.store.root), []);
   assert.equal(await fsp.readFile(f.output, 'utf8'), 'previous export');
   assert.equal(await fsp.readFile(f.source, 'utf8'), 'original source save');
   await f.invoke('job', f.options);
@@ -275,7 +276,7 @@ test('canceling a real local result stream preserves an existing export and perm
   assert.equal(await fsp.readFile(f.output, 'utf8'), 'previous export');
   assert.equal(await fsp.readFile(f.source, 'utf8'), 'original source save');
   assert.deepEqual((await fsp.readdir(f.root)).filter(name => name.includes('.local-')), []);
-  assert.deepEqual(await fsp.readdir(path.join(f.userDataRoot, 'save-editor')), []);
+  assert.deepEqual(await fsp.readdir(f.store.root), []);
   await f.invoke('job', f.options);
   assert.equal(await fsp.readFile(f.output, 'utf8'), 'PK completed output');
   assert.equal(connections, 2);
@@ -284,19 +285,20 @@ test('canceling a real local result stream preserves an existing export and perm
 
 test('invalid local save archives fail validation before attempting helper startup', { timeout: 10000 }, async t => {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'garlic-invalid-local-'));
-  t.after(() => fsp.rm(root, { recursive: true, force: true }));
+  const temporaryStore = new SaveTemps(path.join(root, 'temporary'));
+  t.after(async () => { await temporaryStore.close(); await fsp.rm(root, { recursive: true, force: true }); });
   const input = path.join(root, 'invalid.zip');
   await fsp.writeFile(input, 'not a ZIP archive');
   let starts = 0;
   await assert.rejects(runSaveJob({
     useRemoteOracle: false, oracleHost: '127.0.0.1', operation: 'decrypt', inputs: [input],
     python: process.platform === 'win32' ? 'python' : 'python3',
-    resourceRoot: path.join(__dirname, '..'), workDir: root, userDataRoot: root,
+    resourceRoot: path.join(__dirname, '..'), workDir: root, userDataRoot: root, temporaryStore,
     ensureLocalWorker: async () => { starts++; },
   }), /zip/i);
   assert.equal(starts, 0);
   assert.equal(await fsp.readFile(input, 'utf8'), 'not a ZIP archive');
-  const leftovers = await fsp.readdir(path.join(root, 'save-editor')).catch(error => {
+  const leftovers = await fsp.readdir(temporaryStore.root).catch(error => {
     if (error.code === 'ENOENT') return [];
     throw error;
   });
@@ -391,5 +393,5 @@ test('remote cancellation closes an in-flight multipart request without waiting 
   await disconnected.promise;
   assert.equal(await fsp.readFile(f.output, 'utf8'), 'previous export');
   assert.equal(await fsp.readFile(f.source, 'utf8'), 'original source save');
-  assert.deepEqual(await fsp.readdir(path.join(f.userDataRoot, 'save-editor')), []);
+  assert.deepEqual(await fsp.readdir(f.store.root), []);
 });

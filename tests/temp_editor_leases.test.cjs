@@ -80,3 +80,57 @@ test('a cleanup error after export is logged without turning a successful copy i
   assert.equal(await fsp.readFile(output, 'utf8'), 'archive bytes');
   assert.ok(f.logs.some(message => /cleanup blocked/.test(message.message)));
 });
+
+// Function = Export File Fixture
+async function exportFile(f, destination, root = f.workspace) {
+  const result = f.handlers.get('save-editor:download-file')(f.event, { root, path: 'game.dat' });
+  await f.dialogOpened;
+  f.completeDialog({ canceled: false, filePath: destination });
+  return result;
+}
+
+test('file export refuses the current temporary workspace and the workspace of another app instance', async t => {
+  const f = await fixture(t);
+  const sibling = SaveTemps.system(f.root), other = await sibling.create();
+  const current = path.join(f.workspace, 'new.dat'), existing = path.join(other.directory, 'existing.dat');
+  await fsp.writeFile(existing, 'keep');
+  await assert.rejects(exportFile(f, current), /outside GarlicTransfer.*temporary workspaces/);
+  await assert.rejects(exportFile(f, existing), /outside GarlicTransfer.*temporary workspaces/);
+  await assert.rejects(fsp.access(current), { code: 'ENOENT' });
+  assert.equal(await fsp.readFile(existing, 'utf8'), 'keep');
+  await sibling.close();
+
+  const userFolder = f.store.root + '-exports';
+  await fsp.mkdir(userFolder);
+  const output = path.join(userFolder, 'export.dat');
+  assert.equal(await exportFile(f, output), output);
+  await f.store.release(f.owned.id);
+  assert.equal(await fsp.readFile(output, 'utf8'), 'decrypted bytes');
+});
+
+test('file export resolves folder aliases before creating a destination', async t => {
+  const f = await fixture(t);
+  const shortcut = path.join(f.root, 'shortcut');
+  try { await fsp.symlink(f.workspace, shortcut, process.platform === 'win32' ? 'junction' : 'dir'); }
+  catch (error) {
+    if (['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) return t.skip('Directory links unavailable.');
+    throw error;
+  }
+  await assert.rejects(exportFile(f, path.join(shortcut, 'new.dat')), /outside GarlicTransfer.*temporary workspaces/);
+  await assert.rejects(fsp.access(path.join(f.workspace, 'new.dat')), { code: 'ENOENT' });
+});
+
+test('file export checks existing file links and refuses dangling links', async t => {
+  const f = await fixture(t), file = path.join(f.workspace, 'protected.dat'), link = path.join(f.root, 'link.dat');
+  await fsp.writeFile(file, 'keep');
+  try { await fsp.symlink(file, link, 'file'); }
+  catch (error) {
+    if (['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) return t.skip('File links unavailable.');
+    throw error;
+  }
+  await assert.rejects(exportFile(f, link), /outside GarlicTransfer.*temporary workspaces/);
+  assert.equal(await fsp.readFile(file, 'utf8'), 'keep');
+  await fsp.unlink(file);
+  await assert.rejects(exportFile(f, link), /broken links/);
+  await assert.rejects(fsp.access(file), { code: 'ENOENT' });
+});

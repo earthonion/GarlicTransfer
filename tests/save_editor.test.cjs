@@ -8,6 +8,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { makeSfo } = require('./fixtures/sfo.cjs');
 const { archiveFileName } = require('../electron/archive_name.cjs');
+const { SaveTemps } = require('../electron/save_temps.cjs');
 
 const {
   MAX_EDITOR_BYTES,
@@ -274,6 +275,7 @@ for (const platform of ['ps5', 'ps4']) test(`${platform} decrypt, encrypt, and r
     resourceRoot: root,
     workDir: root,
     userDataRoot: path.join(parent, 'user-data'),
+    temporaryStore: new SaveTemps(path.join(parent, 'temporary')),
     pollIntervalMs: 1,
     timeoutMs: 10000,
   };
@@ -327,6 +329,7 @@ for (const platform of ['ps5', 'ps4']) test(`${platform} decrypt, encrypt, and r
     assert.ok(records[2].body.toString('latin1').includes(`name="account_id"\r\n\r\n${expectedTarget}\r\n`));
     assert.equal(events.some((event) => event.type === 'log' && event.message === 'worker complete'), true);
   } finally {
+    await shared.temporaryStore.close();
     await new Promise((resolve) => server.close(resolve));
   }
 });

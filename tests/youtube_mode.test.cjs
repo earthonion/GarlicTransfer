@@ -10,7 +10,7 @@ const pause = () => new Promise(resolve => setTimeout(resolve, 5));
 
 // Function = Privacy Fixture
 async function fixture(t, { enabled = false, save = async value => value } = {}) {
-  const dom = new JSDOM('<!doctype html><html><body><input id="youtubeMode" type="checkbox"><p id="youtubeModeStatus" role="status"></p></body></html>', {
+  const dom = new JSDOM('<!doctype html><html><body><input id="youtubeMode" type="checkbox"><p id="youtubeModeStatus" role="status"></p><button id="privacyRetryBtn" hidden>Retry</button></body></html>', {
     url: `file:///demo/index.html?youtubeMode=${enabled ? 1 : 0}`,
   });
   const privacy = create(dom.window.document, { bridge: { setYouTubeMode: save } });
@@ -87,7 +87,7 @@ test('enabling privacy synchronously masks content added while its watcher was o
   assert.equal(next.title, 'Hidden in Privacy mode');
 });
 
-test('one successful privacy activation scans the document once', async t => {
+test('one successful privacy activation scans the document once and deactivation does not rescan', async t => {
   let finish;
   const f = await fixture(t, { save: value => new Promise(resolve => { finish = () => resolve(value); }) });
   const selectors = [], changes = [];
@@ -102,6 +102,9 @@ test('one successful privacy activation scans the document once', async t => {
   await pause();
   assert.equal(selectors.length, 3);
   assert.deepEqual(changes, [true]);
+  f.privacy.setEnabled(false);
+  assert.equal(selectors.length, 3);
+  assert.deepEqual(changes, [true, false]);
 });
 
 test('native select labels hide names without changing text, values or metadata', async t => {
@@ -168,6 +171,28 @@ test('new option labels and tooltips remain private and restore their latest val
   f.privacy.setEnabled(false);
   assert.equal(item.label, 'New display label');
   assert.equal(item.title, 'Updated demo tooltip');
+});
+
+test('fixed privacy and pairing tips remain readable while personal tooltips stay hidden', async t => {
+  const f = await fixture(t, { enabled: true });
+  f.document.body.insertAdjacentHTML('beforeend', `
+    <label id="privacyToggleLabel" title="Hides personal details. System file dialogs are not hidden.">Privacy</label>
+    <table><tbody id="consoleLocatorRows"><tr><td><button class="console-pair-button" title="This PS5 has been paired and saved.">Paired</button></td></tr></tbody></table>
+    <button id="personalTip" title="Demo Player at 192.0.2.10">Demo</button>
+    <button id="otherPairButton" class="console-pair-button" title="Demo Player at 192.0.2.11">Demo</button>`);
+  await pause();
+  const privacy = f.document.getElementById('privacyToggleLabel');
+  const pair = f.document.querySelector('#consoleLocatorRows .console-pair-button');
+  assert.equal(privacy.title, 'Hides personal details. System file dialogs are not hidden.');
+  assert.equal(pair.title, 'This PS5 has been paired and saved.');
+  assert.equal(f.document.getElementById('personalTip').title, 'Hidden in Privacy mode');
+  assert.equal(f.document.getElementById('otherPairButton').title, 'Hidden in Privacy mode');
+  pair.title = 'PlayStation has updated OFW and needs to be paired again.';
+  await pause();
+  assert.equal(pair.title, 'PlayStation has updated OFW and needs to be paired again.');
+  f.privacy.setEnabled(false);
+  assert.equal(f.document.getElementById('personalTip').title, 'Demo Player at 192.0.2.10');
+  assert.equal(f.document.getElementById('otherPairButton').title, 'Demo Player at 192.0.2.11');
 });
 
 for (const settleRemoval of [false, true]) test(`detached controls restore before reuse with privacy off (${settleRemoval ? 'settled' : 'queued'} removal)`, async t => {
@@ -241,6 +266,7 @@ test('persistence failures never reveal details or a private configuration path'
   assert.equal(f.privacy.enabled, true);
   assert.equal(f.document.getElementById('youtubeMode').checked, true);
   assert.equal(f.document.getElementById('youtubeModeStatus').textContent.includes('private-folder'), false);
+  assert.equal(f.document.getElementById('youtubeModeStatus').dataset.state, 'error');
   const select = f.document.createElement('select'); select.id = 'targetAccountSelect'; f.document.body.appendChild(select);
   const item = option(f.document, select);
   await pause();
@@ -248,10 +274,72 @@ test('persistence failures never reveal details or a private configuration path'
   assert.equal(item.title, 'Hidden in Privacy mode');
 });
 
+for (const requested of [true, false]) test(`Retry resends the failed Privacy ${requested ? 'on' : 'off'} choice without revealing data early`, async t => {
+  const writes = [];
+  const f = await fixture(t, {
+    enabled: !requested,
+    save: value => new Promise((resolve, reject) => writes.push({ value, resolve, reject })),
+  });
+  const checkbox = f.document.getElementById('youtubeMode'), retry = f.document.getElementById('privacyRetryBtn');
+  const transitions = [];
+  f.document.addEventListener('youtube-mode-changed', event => transitions.push(event.detail.enabled));
+  assert.equal(retry.hidden, true);
+  checkbox.click();
+  assert.equal(f.privacy.enabled, true);
+  writes[0].reject(new Error('Storage unavailable')); await pause();
+  assert.equal(retry.hidden, false);
+  assert.equal(checkbox.checked, true);
+  retry.focus(); retry.click(); retry.click();
+  assert.equal(retry.hidden, true);
+  assert.equal(checkbox.disabled, true);
+  assert.equal(f.privacy.enabled, true);
+  writes[1].reject(new Error('Storage still unavailable')); await pause();
+  assert.equal(retry.hidden, false);
+  assert.equal(f.document.activeElement, retry);
+  retry.click(); writes[2].resolve(requested); await pause();
+  assert.deepEqual(writes.map(entry => entry.value), [requested, requested, requested]);
+  assert.deepEqual(transitions, [requested]);
+  assert.equal(retry.hidden, true);
+  assert.equal(f.document.activeElement, checkbox);
+  assert.equal(checkbox.checked, requested);
+});
+
+test('a new checkbox choice supersedes the previous Privacy retry', async t => {
+  const values = [], f = await fixture(t, { save: async value => {
+    values.push(value);
+    if (values.length < 3) throw new Error('Storage unavailable');
+    return value;
+  } });
+  const checkbox = f.document.getElementById('youtubeMode'), retry = f.document.getElementById('privacyRetryBtn');
+  checkbox.click(); await pause();
+  assert.equal(retry.hidden, false);
+  checkbox.click(); await pause();
+  assert.equal(f.privacy.enabled, true);
+  assert.equal(retry.hidden, false);
+  retry.click(); await pause();
+  retry.click(); await pause();
+  assert.deepEqual(values, [true, false, false]);
+  assert.equal(f.privacy.enabled, false);
+  assert.equal(retry.hidden, true);
+});
+
 test('a missing persistence bridge keeps requested privacy enabled', async t => {
   const f = await fixture(t, { save: null });
   assert.equal(await f.privacy.setPreference(true), false);
   assert.equal(f.privacy.enabled, true);
+});
+
+test('a pending Privacy save cannot update the footer after its controller closes', async t => {
+  let reject;
+  const f = await fixture(t, { save: () => new Promise((_resolve, fail) => { reject = fail; }) });
+  const status = f.document.getElementById('youtubeModeStatus');
+  const pending = f.privacy.setPreference(true);
+  f.privacy.destroy();
+  const before = status.textContent;
+  reject(new Error('Storage closed'));
+  assert.equal(await pending, false);
+  assert.equal(status.textContent, before);
+  assert.equal(status.dataset.state, 'saving');
 });
 
 test('incremental progress and row updates do not rebuild the page or replace log nodes', async t => {
@@ -281,7 +369,7 @@ test('personal fields, dialogs, paths and raw activity stay blurred across layou
     <input id="oracleHost" value="192.0.2.10"><input id="resignAccountId" value="0102030405060708">
     <span id="workspaceAccountId">Demo Player</span><p id="saveStoragePath">C:\\Demo\\Saves</p>
     <pre id="log">Demo raw transfer metadata</pre><pre id="mySavesLog">Demo save metadata</pre>
-    <p id="importWarning">Replace Demo Player's file?</p><p id="pairingState">Demo connection 192.0.2.10</p>
+    <p id="importWarning">Replace Demo Player's file?</p><p id="consoleLocatorStatus" role="status">Demo connection 192.0.2.10</p>
     <p id="workspaceBatchWarning">Could not inspect C:\\Demo\\file</p>
     <div class="cmp-file-placeholder"><span class="cmp-tree-label">C:\\Demo\\external-save</span></div>
     <table><tbody id="workspaceFiles"><tr><td>Demo save filename</td><td>123 B</td></tr></tbody></table>
@@ -291,7 +379,7 @@ test('personal fields, dialogs, paths and raw activity stay blurred across layou
     <textarea id="fileEditor">Demo private file contents</textarea>
     <dialog><p id="resignResultSummary" data-youtube-private>Account 0102030405060708</p></dialog>`);
   const targets = ['#oracleHost', '#resignAccountId', '#workspaceAccountId', '#saveStoragePath', '#log', '#mySavesLog',
-    '#importWarning', '#pairingState', '#workspaceBatchWarning', '.cmp-file-placeholder > .cmp-tree-label',
+    '#importWarning', '#consoleLocatorStatus', '#workspaceBatchWarning', '.cmp-file-placeholder > .cmp-tree-label',
     '#fileEditor', '#resignResultSummary'];
   const visible = ['.cmp-file-open', '.workspace-tree-label', '#editorFileName', '#workspaceFiles td:first-child', '#localDownloadSessionStatus'];
   for (const layout of ['classic', 'cmp', 'ebt']) {
@@ -333,6 +421,7 @@ test('absolute file paths stay private when filenames and relative editor paths 
 // Function = Browser Privacy Fixture
 async function browser(t, fallback = false) {
   const copies = [], errors = [], virtualConsole = new VirtualConsole();
+  let appearanceReady = false;
   virtualConsole.on('jsdomError', error => errors.push(error.message));
   const dom = new JSDOM(fs.readFileSync(path.join(root, 'electron/index.html'), 'utf8'), {
     url: `file://${path.join(root, 'electron/index.html')}?youtubeMode=1`, runScripts: 'dangerously', resources: 'usable', virtualConsole,
@@ -344,6 +433,7 @@ async function browser(t, fallback = false) {
       window.saveTransfer.getSkinMascot = async id => loader.getSkinMascot(bundled, '/nonexistent', id);
       window.saveTransfer.checkForUpdates = async () => ({ updateAvailable: false });
       window.saveTransfer.setYouTubeMode = async value => value;
+      window.saveTransfer.appearanceReady = async () => { appearanceReady = true; };
       Object.defineProperty(window.navigator, 'clipboard', { value: { writeText: async value => {
         if (fallback) throw new Error('Clipboard unavailable');
         copies.push(value);
@@ -353,22 +443,30 @@ async function browser(t, fallback = false) {
   });
   t.after(() => { dom.window.close(); assert.deepEqual(errors, []); });
   await new Promise(resolve => dom.window.addEventListener('load', resolve, { once: true }));
-  for (let count = 0; count < 200 && !dom.window.document.getElementById('appVersion').textContent; count++) await pause();
+  for (let count = 0; count < 200 && (!dom.window.document.getElementById('appVersion').textContent || !appearanceReady); count++) await pause();
   assert.ok(dom.window.document.getElementById('appVersion').textContent);
+  assert.equal(appearanceReady, true);
   return { window: dom.window, document: dom.window.document, copies };
 }
 
-test('Privacy mode has one settings control and saves immediately', async t => {
+test('Privacy has one footer control above connection status and saves immediately', async t => {
   const f = await browser(t), checkbox = f.document.getElementById('youtubeMode');
   const sidebar = f.document.getElementById('privacySidebar');
   assert.equal(f.document.querySelectorAll('#youtubeMode').length, 1);
   assert.equal(f.document.querySelectorAll('#youtubeModeStatus').length, 1);
-  assert.equal(sidebar.closest('#settingsPage'), f.document.getElementById('settingsPage'));
-  assert.equal(sidebar.classList.contains('card'), true);
+  assert.equal(f.document.querySelectorAll('#privacyRetryBtn').length, 1);
+  assert.equal(sidebar.querySelector('#privacyRetryBtn').hidden, true);
+  assert.equal(sidebar.parentElement, f.document.querySelector('.sidebar-footer'));
+  assert.equal(sidebar.nextElementSibling, f.document.getElementById('sidebarConsole'));
+  assert.equal(f.document.getElementById('settingsPage').querySelector('#youtubeMode'), null);
+  assert.equal(sidebar.classList.contains('card'), false);
   assert.equal(f.document.querySelector('.sidebar > .nav').contains(sidebar), false);
-  assert.match(sidebar.textContent, /Privacy mode/);
-  assert.doesNotMatch(sidebar.textContent, /YouTube mode/);
-  assert.match(f.document.getElementById('privacyModeHint').textContent, /System file dialogs stay visible/);
+  const label = f.document.getElementById('privacyToggleLabel'), hint = f.document.getElementById('privacyModeHint');
+  assert.equal(label.textContent.trim(), 'Privacy');
+  assert.equal(label.title, hint.textContent);
+  assert.match(label.title, /Hides personal details.*Save filenames stay visible.*System file dialogs are not hidden/);
+  assert.equal(hint.hidden, true);
+  assert.equal(f.window.getComputedStyle(f.document.getElementById('youtubeModeStatus')).position, 'absolute');
   const saved = [];
   f.window.saveTransfer.setYouTubeMode = async value => { saved.push(value); return value; };
   checkbox.checked = false;
@@ -379,6 +477,25 @@ test('Privacy mode has one settings control and saves immediately', async t => {
   f.document.querySelector('.nav-item[data-page="settings"]').click();
   assert.equal(f.window.YouTubeMode.enabled, false);
   assert.equal(checkbox.isConnected, true);
+  assert.equal(f.document.getElementById('youtubeModeStatus').dataset.state, 'saved');
+});
+
+test('footer Privacy reports a failed save without revealing a private configuration path', async t => {
+  const f = await browser(t), checkbox = f.document.getElementById('youtubeMode');
+  const status = f.document.getElementById('youtubeModeStatus');
+  f.window.saveTransfer.setYouTubeMode = async () => { throw new Error('C:\\Demo\\private-folder\\config.ini is locked'); };
+  checkbox.click();
+  for (let count = 0; count < 200 && checkbox.disabled; count++) await pause();
+  assert.equal(checkbox.checked, true);
+  assert.equal(f.window.YouTubeMode.enabled, true);
+  assert.equal(status.dataset.state, 'error');
+  assert.equal(status.textContent, 'Privacy is still on. Retry to turn it off.');
+  const retry = f.document.getElementById('privacyRetryBtn');
+  assert.equal(retry.hidden, false);
+  assert.equal(retry.getAttribute('aria-describedby'), status.id);
+  assert.equal(f.window.getComputedStyle(status).position, 'static');
+  assert.doesNotMatch(status.textContent, /private-folder|config\.ini/);
+  assert.match(f.document.getElementById('privacyToggleLabel').title, /Hides personal details/);
 });
 
 for (const fallback of [false, true]) test(`privacy log copy uses neutral text through ${fallback ? 'fallback' : 'clipboard'} copying`, async t => {

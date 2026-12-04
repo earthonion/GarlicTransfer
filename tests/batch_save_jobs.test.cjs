@@ -8,6 +8,7 @@ const vm = require('node:vm');
 const { createRequire } = require('node:module');
 const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
+const { SaveTemps } = require('../electron/save_temps.cjs');
 
 const execute = promisify(execFile);
 const python = process.platform === 'win32' ? 'python' : 'python3';
@@ -66,7 +67,8 @@ async function snapshot(directory) {
 // Function Batch Fixture
 async function fixture(t, { failAt = 0, cancelAt = 0, collect, platform = 'ps5' } = {}) {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'garlic-batch-'));
-  t.after(() => fsp.rm(root, { recursive: true, force: true }));
+  const temporaryStore = new SaveTemps(path.join(root, 'temporary'));
+  t.after(async () => { await temporaryStore.close(); await fsp.rm(root, { recursive: true, force: true }); });
   const workspace = path.join(root, 'decrypted');
   const saves = [];
   for (let number = 1; number <= 5; number++) {
@@ -139,7 +141,7 @@ async function fixture(t, { failAt = 0, cancelAt = 0, collect, platform = 'ps5' 
     targetTitleId: platform === 'ps4' ? '' : ' ppsa54321 ', useCurrentAccount: true,
     output: path.join(root, 'encrypted-saves.zip'), useRemoteOracle: false,
     oracleHost: '192.168.0.42', python, resourceRoot, workDir: resourceRoot,
-    userDataRoot: path.join(root, 'settings'), signal: controller.signal,
+    userDataRoot: path.join(root, 'settings'), temporaryStore, signal: controller.signal,
     ensureLocalWorker: async host => { calls.helper.push(host); },
     sender: { isDestroyed: () => false, send: (_channel, event) => calls.events.push(event) },
   };
@@ -147,7 +149,7 @@ async function fixture(t, { failAt = 0, cancelAt = 0, collect, platform = 'ps5' 
 }
 
 async function assertClean(f) {
-  assert.deepEqual(await fsp.readdir(path.join(f.options.userDataRoot, 'save-editor')), []);
+  assert.deepEqual(await fsp.readdir(f.options.temporaryStore.root), []);
   assert.deepEqual((await fsp.readdir(f.root)).filter(name => name.startsWith('.garlic-batch-')), []);
 }
 

@@ -9,6 +9,7 @@ const http = require('node:http');
 const { EventEmitter } = require('node:events');
 const { createRequire } = require('node:module');
 const { makeSfo } = require('./fixtures/sfo.cjs');
+const { SaveTemps } = require('../electron/save_temps.cjs');
 
 const editorPath = path.join(__dirname, '../electron/save_editor.cjs');
 const actualRequire = createRequire(editorPath);
@@ -16,7 +17,9 @@ const actualRequire = createRequire(editorPath);
 // Function Routing Fixture
 async function fixture(t, { workerError = null, helperError = null, allowRemote = false, imageResult = false, platform = 'ps5' } = {}) {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'garlic-routing-'));
-  t.after(() => fsp.rm(root, { recursive: true, force: true }));
+  const temporaryRoot = path.join(root, 'system-temp');
+  const temporaryStore = new SaveTemps(path.join(temporaryRoot, 'direct-save-editor'));
+  t.after(async () => { await temporaryStore.close(); await fsp.rm(root, { recursive: true, force: true }); });
   const calls = { helper: [], worker: [], zip: [], events: [], fetch: 0 };
   const source = path.join(root, 'sdimg_DATA');
   const workspace = path.join(root, 'edited');
@@ -98,14 +101,14 @@ async function fixture(t, { workerError = null, helperError = null, allowRemote 
     serverUrl: 'not a server URL',
     workerKey: '',
     python: 'test-python', resourceRoot: root, workDir: root,
-    userDataRoot: path.join(root, 'settings'),
+    userDataRoot: path.join(root, 'settings'), temporaryStore,
     ensureLocalWorker: async (host) => {
       calls.helper.push(host);
       if (helperError) throw new Error(helperError);
     },
     sender: { isDestroyed: () => false, send: (_channel, event) => calls.events.push(event) },
   };
-  return { root, source, original, workspace, calls, common, api: context.module.exports };
+  return { root, source, original, workspace, temporaryRoot, calls, common, api: context.module.exports };
 }
 
 test('local decrypt uses the PS5 helper without a server URL or key and opens its workspace', async (t) => {
@@ -247,7 +250,7 @@ test('local worker failure preserves the original save and existing export', asy
   assert.equal(await fsp.readFile(f.source, 'utf8'), 'original encrypted save');
   assert.equal(f.calls.fetch, 0);
   assert.ok(f.calls.events.some((event) => event.type === 'error' && /could not encrypt/.test(event.message)));
-  assert.deepEqual(await fsp.readdir(path.join(f.common.userDataRoot, 'save-editor')), []);
+  assert.deepEqual(await fsp.readdir(f.common.temporaryStore.root), []);
 });
 
 test('a missing local helper fails after input packing and before submitting saves', async (t) => {
@@ -257,7 +260,7 @@ test('a missing local helper fails after input packing and before submitting sav
   assert.equal(f.calls.zip[0].command, 'local-inputs');
   assert.deepEqual(f.calls.worker, []);
   assert.equal(f.calls.fetch, 0);
-  assert.deepEqual(await fsp.readdir(path.join(f.common.userDataRoot, 'save-editor')), []);
+  assert.deepEqual(await fsp.readdir(f.common.temporaryStore.root), []);
 });
 
 test('remote routing still requires its server key by default and when explicitly enabled', async (t) => {
@@ -274,7 +277,7 @@ test('registered local jobs use the trusted helper callback from the main proces
   const handlers = new Map();
   f.api.registerSaveEditor({
     ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
-    app: { getPath: () => f.common.userDataRoot },
+    app: { getPath: name => name === 'temp' ? f.temporaryRoot : f.common.userDataRoot },
     dialog: {}, shell: {}, python: f.common.python,
     resourceRoot: f.common.resourceRoot, workDir: f.common.workDir,
     ensureLocalWorker: f.common.ensureLocalWorker,
@@ -341,7 +344,7 @@ test('completed local encrypt and resign release app inputs while preserving exp
     const output = path.join(f.root, operation + '-clean.zip');
     await f.api.runSaveJob({ ...f.common, operation, output, accountId: '0123456789abcdef',
       ...(operation === 'encrypt' ? { workspace: f.workspace } : { inputs: [f.source] }) });
-    assert.deepEqual(await fsp.readdir(path.join(f.common.userDataRoot, 'save-editor')), []);
+    assert.deepEqual(await fsp.readdir(f.common.temporaryStore.root), []);
     assert.equal(await fsp.readFile(output, 'utf8'), 'worker result fixture');
   }
   assert.equal(await fsp.readFile(f.source, 'utf8'), 'original encrypted save');
@@ -350,8 +353,7 @@ test('completed local encrypt and resign release app inputs while preserving exp
 
 test('decrypted workspace retains its archive until released by its opaque temporary ID', async t => {
   const f = await fixture(t);
-  const { SaveTemps } = actualRequire('./save_temps.cjs');
-  const temporaryStore = new SaveTemps(path.join(f.common.userDataRoot, 'save-editor'));
+  const temporaryStore = f.common.temporaryStore;
   const result = await f.api.runSaveJob({ ...f.common, temporaryStore, operation: 'decrypt', inputs: [f.source] });
   assert.ok(result.temporaryId);
   assert.equal(await fsp.readFile(result.archivePath, 'utf8'), 'worker result fixture');
@@ -366,7 +368,7 @@ test('replacement images remain available through import and are released throug
   const f = await fixture(t, { imageResult: true });
   const handlers = new Map();
   f.api.registerSaveEditor({ ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
-    app: { getPath: () => f.common.userDataRoot }, dialog: {}, shell: {},
+    app: { getPath: name => name === 'temp' ? f.temporaryRoot : f.common.userDataRoot }, dialog: {}, shell: {},
     python: f.common.python, resourceRoot: f.common.resourceRoot, workDir: f.common.workDir,
     ensureLocalWorker: f.common.ensureLocalWorker });
   const event = { sender: f.common.sender };

@@ -27,8 +27,9 @@ function fixture(t) {
 function isolatedPairing(overrides) {
   const module = { exports: {} };
   const filename = path.join(__dirname, '../electron/pairing_store.cjs');
+  const load = createRequire(filename);
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), { module,
-    require: name => name === 'node:fs' ? { ...fs, ...overrides } : require(name) }, { filename });
+    require: name => name === 'node:fs' ? { ...fs, ...overrides } : load(name) }, { filename });
   return module.exports;
 }
 
@@ -92,7 +93,7 @@ test('one pairing batch shares its directory snapshot and reuses duplicate prefi
   assert.equal(Array.from(result, item => item.status).join(','), 'paired,previous,unpaired,paired,previous');
   assert.equal(rootReads, 1);
   assert.equal(directoryReads, 1);
-  assert.equal(prefixReads.get(`${identity.hostId}-${identity.systemVersion}`.toUpperCase()), 2);
+  assert.equal(prefixReads.get(`${identity.hostId}-${identity.systemVersion}`.toUpperCase()), 1);
   assert.equal(prefixReads.get(`${oldOther.hostId}-${oldOther.systemVersion}`.toUpperCase()), 1);
   assert.equal(prefixReads.get(`${unrelated.hostId}-${unrelated.systemVersion}`.toUpperCase()), undefined);
 });

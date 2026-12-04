@@ -17,7 +17,7 @@ const { checkForUpdates, isUpdateUrl } = require('./updates.cjs');
 const { normalizeProxyUrl, testProxy } = require('./proxy.cjs');
 const i18n = require('./i18n.js');
 const { titleName } = require('./titles.cjs');
-const { pairingPrefixPath, existingPairingPrefix, pairingInfo, pairingInfos } = require('./pairing_store.cjs');
+const { pairingPrefixPath, existingPairingPrefix, pairingInfo, pairingInfos, forgetPairings } = require('./pairing_store.cjs');
 const { registerSaveEditor, stopSaveJobs, hasActiveSaveJob } = require('./save_editor.cjs');
 const { LocalPcStore } = require('./local_pc.cjs');
 const { LocalFolderStore } = require('./local_folder.cjs');
@@ -987,6 +987,14 @@ ipcMain.handle('transfer:pair-status', (_event, identity) => {
 });
 ipcMain.handle('transfer:pair-info', (_event, identity) => pairingInfo(pairingSessionRoot(), identity));
 ipcMain.handle('transfer:pair-infos', (_event, identities) => pairingInfos(pairingSessionRoot(), identities));
+// Function = Forget Console Pairing
+ipcMain.handle('transfer:forget-pairing', (_event, identity) => {
+  requireTransferAvailable();
+  const roots = new Set([app.getPath('userData'), pairingSessionDirectory].filter(Boolean));
+  let removed = 0;
+  for (const root of roots) removed += forgetPairings(root, identity);
+  return { status: 'unpaired', removed };
+});
 ipcMain.handle('transfer:select', (_event, entryIds) => {
   if (!active || active.kind !== 'download' || !active.awaitingSelection || !active.process) {
     throw new Error('no download session is waiting for a selection');

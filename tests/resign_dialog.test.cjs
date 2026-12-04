@@ -82,13 +82,17 @@ async function fixture(t, { remote = false, source = 'pc', displayMode = 'name',
       window.saveEditor.decryptSelection = async options => {
         calls.decrypt.push(plain(options));
         if (handlers.decrypt) return handlers.decrypt(options);
-        return { workspace: info.root, archivePath: '/work/decrypted.zip', temporaryId: 'decrypted-game', info: plain(info) };
+        return { workspace: info.root, temporaryId: 'decrypted-game', info: plain(info) };
       };
       window.saveEditor.exportOriginalSelection = async options => {
         calls.originals.push(plain(options));
         return handlers.originals ? handlers.originals(options) : { output: '/exports/original.zip', saveCount: options.files.length };
       };
-      window.saveEditor.downloadArchive = async archive => { calls.archives.push(archive); return handlers.archive ? handlers.archive(archive) : '/exports/decrypted.zip'; };
+      // Function = Export Decrypted Fixture
+      window.saveEditor.exportDecrypted = async function exportDecrypted(temporaryId) {
+        calls.archives.push(temporaryId);
+        return handlers.archive ? handlers.archive(temporaryId) : '/exports/decrypted.zip';
+      };
       window.saveEditor.cancel = async () => handlers.cancel ? handlers.cancel() : false;
     },
   });
@@ -348,7 +352,7 @@ for (const canceled of [false, true]) test(`Decrypt all and export ${canceled ? 
   if (canceled) f.handlers.archive = async () => null;
   await f.gameAction('Decrypt all and export');
   await until(() => f.calls.archives.length === 1 && !f.el('refreshMySavesBtn').disabled);
-  assert.deepEqual(f.calls.archives, ['/work/decrypted.zip']); assert.equal(f.calls.decrypt[0].files.length, 3);
+  assert.deepEqual(f.calls.archives, ['decrypted-game']); assert.equal(f.calls.decrypt[0].files.length, 3);
   assert.equal(f.el('workspacePanel').hidden, !canceled); assert.deepEqual(f.errors, []);
 });
 

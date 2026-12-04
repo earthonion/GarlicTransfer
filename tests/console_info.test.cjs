@@ -78,3 +78,23 @@ test('profile IDs preserve original folder spelling across repeated identity nor
   assert.equal(info.normalizeConsole(remembered).profileId, 'aAbBcCdDeEfF');
   assert.equal(remembered.firmware, '13600007');
 });
+
+test('pairing requires exact hexadecimal strings for both identity fields', () => {
+  assert.equal(info.hasPairingIdentity('aBCd01234567', '14ab0020'), true);
+  for (const id of [123456789012, 'ABCDEF12345G', '01234567890\n', '0123456789AB\n', '']) {
+    assert.equal(info.hasPairingIdentity(id, '13600000'), false);
+  }
+  for (const fw of [13600000, '13.60', '0000000\n', '00000000\n', undefined]) {
+    assert.equal(info.hasPairingIdentity('ABCDEF123456', fw), false);
+  }
+});
+
+test('role selection matches canonical addresses or case-insensitive valid console IDs', () => {
+  const left = { host: '192.0.2.010', hostId: 'aabbccddeeff' };
+  assert.equal(info.sameConsole(left, { host: '192.0.2.10' }), true);
+  assert.equal(info.sameConsole(left, { host: '192.0.2.11', hostId: 'AABBCCDDEEFF' }), true);
+  assert.equal(info.sameConsole(left, { host: '192.0.2.11', hostId: 'AABBCCDDEE00' }), false);
+  assert.equal(info.sameConsole({}, {}), false);
+  assert.equal(info.sameConsole({ hostId: 123456789012 }, { hostId: '123456789012' }), false);
+  assert.equal(info.sameConsole(left, null), false);
+});

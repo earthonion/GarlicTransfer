@@ -84,7 +84,9 @@ test('Chinese renderer localizes settings, markup, and dynamic status and saves 
   assert.equal(byId('settingsPage').hidden, false);
   assert.equal(byId('downloadBtn').querySelector('small').textContent, '在主机上启动数据传输以列出存档');
   assert.match(byId('saveSearch').placeholder, /游戏 ID/);
-  assert.equal(byId('pairingState').textContent, '请先搜索 PS5 以检查配对状态。');
+  assert.equal(byId('pairingState'), null);
+  assert.equal(byId('pairBtn'), null);
+  assert.equal(byId('pairingCard').querySelector('h3'), null);
   const select = byId('uiLanguage');
   assert.deepEqual(Array.from(select.options, option => option.value), ['auto', 'en', 'zh-CN']);
   assert.equal(select.value, 'auto');
@@ -137,14 +139,20 @@ test('Chinese renderer localizes settings, markup, and dynamic status and saves 
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(byId('proxyTestStatus').textContent, '代理测试失败：无法连接代理，请检查代理地址和端口。');
 
-  assert.equal(byId('privacySidebar').querySelector('h3').textContent, '隐私');
-  assert.match(byId('privacySidebar').querySelector('label').textContent, /隐私模式/);
-  assert.equal(byId('privacyModeHint').textContent, '仅隐藏应用内的信息。系统文件对话框仍会显示这些内容。');
+  assert.equal(byId('privacySidebar').querySelector('h3'), null);
+  assert.equal(byId('privacyToggleLabel').textContent.trim(), '隐私');
+  assert.equal(byId('privacySidebar').nextElementSibling, byId('sidebarConsole'));
+  assert.equal(byId('settingsPage').querySelector('#youtubeMode'), null);
+  assert.equal(byId('privacyModeHint').hidden, true);
+  assert.equal(byId('privacyToggleLabel').title, byId('privacyModeHint').textContent);
+  assert.equal(byId('privacyModeHint').textContent,
+    '隐藏 GarlicTransfer 中的个人信息、网络地址、账号 ID、本地路径和活动日志。存档文件名仍然可见。系统文件对话框不会隐藏。');
   assert.equal(byId('youtubeModeStatus').textContent, '隐私模式已关闭。');
   dom.window.saveTransfer.setYouTubeMode = async value => value;
   byId('youtubeMode').click();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(byId('youtubeModeStatus').textContent, '隐私模式已开启。个人信息已隐藏。');
+  assert.equal(byId('privacyToggleLabel').title, byId('privacyModeHint').textContent);
   byId('youtubeMode').click();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(byId('youtubeModeStatus').textContent, '隐私模式已关闭。');

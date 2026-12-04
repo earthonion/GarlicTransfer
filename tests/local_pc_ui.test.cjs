@@ -698,6 +698,106 @@ test('replacement cleanup waits for the import attempt and leaves the editable w
   } finally { dom.window.close(); }
 });
 
+test('closing a decrypted workspace keeps save actions locked until its temporary cleanup finishes', async () => {
+  const context = await app({ profiles: false });
+  const { document, window, pc, dom } = context;
+  let complete;
+  try {
+    await openLibrary(context); await selectFirstFile(context);
+    document.getElementById('mySaveDecryptBtn').click(); await idle(context);
+    window.saveEditor.releaseTemporary = id => {
+      pc.calls.temporaryRelease.push(id);
+      return new Promise(resolve => { complete = resolve; });
+    };
+    document.getElementById('closeWorkspaceBtn').click();
+    await until(() => typeof complete === 'function', 'Workspace cleanup did not start');
+    assert.equal(document.getElementById('workspacePanel').hidden, true);
+    assert.equal(document.getElementById('refreshMySavesBtn').disabled, true);
+    assert.equal(document.getElementById('decryptExternalBtn').disabled, true);
+    document.getElementById('decryptExternalBtn').click();
+    assert.equal(pc.calls.jobs.length, 1);
+    assert.deepEqual(pc.calls.temporaryRelease, ['workspace-1']);
+    complete(true); await idle(context);
+    assert.equal(document.getElementById('decryptExternalBtn').disabled, false);
+    document.getElementById('closeWorkspaceBtn').click(); await idle(context);
+    assert.deepEqual(pc.calls.temporaryRelease, ['workspace-1']);
+    assert.deepEqual(context.errors, []);
+  } finally { complete?.(true); await pause(); dom.window.close(); }
+});
+
+test('a replacement decrypt keeps the previous workspace until success and awaits only its old temporary cleanup', async () => {
+  const context = await app({ profiles: false });
+  const { document, window, pc, dom } = context;
+  let completeDecrypt, completeCleanup;
+  try {
+    await openLibrary(context); await selectFirstFile(context);
+    document.getElementById('mySaveDecryptBtn').click(); await idle(context);
+    const run = window.saveEditor.run;
+    window.saveEditor.chooseInput = async () => ['/external/new-save'];
+    window.confirm = () => true;
+    window.saveEditor.run = async options => {
+      const result = await run(options);
+      return new Promise(resolve => { completeDecrypt = () => resolve({ ...result,
+        workspace: '/temporary/new-workspace', info: { ...result.info, titleId: 'PPSA54321' } }); });
+    };
+    window.saveEditor.releaseTemporary = id => {
+      pc.calls.temporaryRelease.push(id);
+      return new Promise(resolve => { completeCleanup = resolve; });
+    };
+    document.getElementById('decryptExternalBtn').click();
+    await until(() => typeof completeDecrypt === 'function', 'The replacement decrypt did not start');
+    assert.equal(document.getElementById('workspaceGameId').textContent, 'PPSA12345');
+    assert.deepEqual(pc.calls.temporaryRelease, []);
+    completeDecrypt();
+    await until(() => typeof completeCleanup === 'function', 'The previous workspace cleanup did not start');
+    assert.equal(document.getElementById('workspaceGameId').textContent, 'PPSA54321');
+    assert.equal(document.getElementById('workspacePanel').hidden, false);
+    assert.equal(document.getElementById('refreshMySavesBtn').disabled, true);
+    assert.deepEqual(pc.calls.temporaryRelease, ['workspace-1']);
+    completeCleanup(true); await idle(context);
+    window.saveEditor.releaseTemporary = async id => { pc.calls.temporaryRelease.push(id); return true; };
+    document.getElementById('closeWorkspaceBtn').click(); await idle(context);
+    assert.deepEqual(pc.calls.temporaryRelease, ['workspace-1', 'workspace-2']);
+    assert.deepEqual(context.errors, []);
+  } finally { completeDecrypt?.(); completeCleanup?.(true); await pause(); dom.window.close(); }
+});
+
+for (const source of ['decrypt', 'open decrypted']) {
+  test(`canceling a replacement from ${source} releases the late result and keeps the original edits`, async () => {
+    const context = await app({ profiles: false });
+    const { document, window, pc, dom } = context;
+    try {
+      await openLibrary(context); await selectFirstFile(context);
+      document.getElementById('mySaveDecryptBtn').click(); await idle(context);
+      await openTextEditorFile(context); await idle(context);
+      const editor = document.getElementById('fileEditor');
+      editor.value = 'keep these edits'; editor.dispatchEvent(new window.Event('input'));
+      let finish, cancels = 0;
+      const prepare = () => new Promise(resolve => { finish = resolve; });
+      window.saveEditor.chooseInput = async () => ['/external/input.zip'];
+      window.saveEditor.chooseSaveZip = async () => '/external/decrypted.zip';
+      window.saveEditor.run = prepare;
+      window.saveEditor.prepareExternalEncrypt = prepare;
+      window.saveEditor.cancel = async () => { cancels++; return false; };
+      window.confirm = () => true;
+      document.getElementById(source === 'decrypt' ? 'decryptExternalBtn' : 'encryptExternalBtn').click();
+      await until(() => Boolean(finish), 'Replacement did not start');
+      document.getElementById('cancelBtn').click();
+      await until(() => cancels === 1, 'Cancel was not sent');
+      finish({ workspace: '/new/workspace', archivePath: '/new/decrypted.zip', temporaryId: 'late-result',
+        info: { titleId: 'PPSA54321', accountId: otherOwner, files: [] } });
+      await idle(context);
+      assert.deepEqual(pc.calls.temporaryRelease, ['late-result']);
+      assert.equal(document.getElementById('workspaceGameId').textContent, 'PPSA12345');
+      assert.equal(editor.value, 'keep these edits');
+      assert.equal(document.getElementById('fileEditorDialog').open, true);
+      document.getElementById('closeWorkspaceBtn').click(); await idle(context);
+      assert.deepEqual(pc.calls.temporaryRelease, ['late-result', 'workspace-1']);
+      assert.deepEqual(context.errors, []);
+    } finally { dom.window.close(); }
+  });
+}
+
 test('saved workspace edits still require discard confirmation before owned cleanup', async () => {
   const context = await app({ profiles: false });
   const { document, window, pc, dom } = context;
@@ -731,7 +831,7 @@ test('canceling a decrypt-and-export replacement keeps the workspace and skips e
     await openLibrary(context); await selectFirstFile(context);
     document.getElementById('mySaveDecryptBtn').click(); await idle(context);
     let downloads = 0;
-    window.saveEditor.downloadArchive = async () => { downloads++; return '/export/old.zip'; };
+    window.saveEditor.exportDecrypted = async () => { downloads++; return '/export/old.zip'; };
     window.confirm = () => false;
     document.getElementById('saveMoreBtn').click();
     document.getElementById('decryptExportBtn').click(); await idle(context);
@@ -925,7 +1025,7 @@ test('save cancellation uses the editor and stays busy until the original job se
   } finally { dom.window.close(); }
 });
 
-test('canceling during a file dialog keeps the operation busy without claiming it stopped', async () => {
+test('canceling during a file dialog waits for it to close and ignores its late selection', async () => {
   const context = await app({ profiles: false });
   const { document, window, pc, dom } = context;
   let resolveInput, transferCancels = 0, editorCancels = 0;
@@ -943,8 +1043,10 @@ test('canceling during a file dialog keeps the operation busy without claiming i
     assert.equal(document.getElementById('discoverBtn').disabled, true);
     assert.equal(document.getElementById('cancelBtn').disabled, false);
     assert.match(document.getElementById('mySavesStatus').textContent, /Close any open file dialog or wait/);
-    resolveInput([]); await idle(context);
+    resolveInput(['/external/input.zip']); await idle(context);
     assert.equal(pc.calls.jobs.length, 0);
+    assert.deepEqual(pc.calls.temporaryRelease, []);
+    assert.equal(document.querySelector('.wizard-panel[data-wizard="2"]').hidden, true);
     assert.deepEqual(context.errors, []);
   } finally { dom.window.close(); }
 });

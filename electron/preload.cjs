@@ -56,6 +56,7 @@ contextBridge.exposeInMainWorld('saveTransfer', {
   pairingStatus: (identity) => ipcRenderer.invoke('transfer:pair-status', identity),
   pairingInfo: (identity) => ipcRenderer.invoke('transfer:pair-info', identity),
   pairingInfos: (identities) => ipcRenderer.invoke('transfer:pair-infos', identities),
+  forgetPairing: (identity) => ipcRenderer.invoke('transfer:forget-pairing', identity),
   download: (options) => ipcRenderer.invoke('transfer:download', options),
   openDownloadFolder: (selected) => ipcRenderer.invoke('transfer:open-download-folder', selected),
   select: (entryIds) => ipcRenderer.invoke('transfer:select', entryIds),
@@ -124,6 +125,8 @@ contextBridge.exposeInMainWorld('saveEditor', {
   replaceWithFile: (options) => ipcRenderer.invoke('save-editor:replace-with-file', options),
   delete: (options) => ipcRenderer.invoke('save-editor:delete', options),
   downloadFile: (options) => ipcRenderer.invoke('save-editor:download-file', options),
+  // Function = Export Decrypted ZIP
+  exportDecrypted: (temporaryId) => ipcRenderer.invoke('save-editor:export-decrypted', temporaryId),
   downloadArchive: (archivePath) => ipcRenderer.invoke('save-editor:download-archive', { archivePath }),
   show: (path) => ipcRenderer.invoke('save-editor:show', path),
   run: (options) => ipcRenderer.invoke('save-editor:job', options),

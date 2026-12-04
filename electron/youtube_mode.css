@@ -20,9 +20,9 @@ html.youtube-mode :is(
   #mediaEntries td:nth-child(2), #mediaEntries td:nth-child(3),
   #otherEntries td:nth-child(2), #otherEntries td:nth-child(3),
   #log, #mySavesLog, #status, #mySavesStatus, #editorStatus,
-  #layoutStatus, #skinWarningList, #settingsStatus, #updateStatus, #pairingState,
+  #layoutStatus, #skinWarningList, #settingsStatus, #updateStatus,
   #workspaceBatchWarning, #importWarning,
-  [role="status"]:not(#youtubeModeStatus):not(#localDownloadSessionStatus)
+  [role="status"]:not(#youtubeModeStatus):not(#localDownloadSessionStatus):not(#networkStatus[data-network-summary])
 ) {
   filter: blur(7px) !important;
   user-select: none !important;

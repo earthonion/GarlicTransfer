@@ -6,6 +6,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { getEventListeners } = require('node:events');
 const { runSaveJob } = require('../electron/save_editor.cjs');
+const { SaveTemps } = require('../electron/save_temps.cjs');
 
 // Function Test Signal
 function gate() {
@@ -17,6 +18,7 @@ function gate() {
 // Function Deadline Fixture
 async function fixture(t, phase) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'garlic-save-timeout-'));
+  const temporaryStore = new SaveTemps(path.join(root, 'temporary'));
   const source = path.join(root, 'sdimg_DATA');
   const output = path.join(root, 'existing-export.zip');
   await fs.writeFile(source, 'original save');
@@ -50,12 +52,13 @@ async function fixture(t, phase) {
   t.after(async () => {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
+    await temporaryStore.close();
     await fs.rm(root, { recursive: true, force: true });
   });
   const options = {
     operation: 'resign', inputs: [source], output, accountId: '0123456789abcdef',
     serverUrl: `http://127.0.0.1:${server.address().port}`, workerKey: 'deadline-key',
-    userDataRoot: path.join(root, 'settings'), timeoutMs: 500, pollIntervalMs: 10000,
+    userDataRoot: path.join(root, 'settings'), temporaryStore, timeoutMs: 500, pollIntervalMs: 10000,
     sender: { isDestroyed: () => false, send: (_channel, event) => events.push(event) },
   };
   return { root, source, output, options, requests, events, started, disconnected,
@@ -63,7 +66,7 @@ async function fixture(t, phase) {
       assert.equal(await fs.readFile(source, 'utf8'), 'original save');
       assert.equal(await fs.readFile(output, 'utf8'), 'previous export');
       assert.deepEqual((await fs.readdir(root)).filter(name => name.includes('.download-')), []);
-      assert.deepEqual(await fs.readdir(path.join(options.userDataRoot, 'save-editor')), []);
+      assert.deepEqual(await fs.readdir(temporaryStore.root), []);
     },
   };
 }

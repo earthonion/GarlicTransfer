@@ -8,6 +8,7 @@ const vm = require('node:vm');
 const { createRequire } = require('node:module');
 const { makeSfo } = require('./fixtures/sfo.cjs');
 const { runSaveJob, runZip, workspaceInfo } = require('../electron/save_editor.cjs');
+const { SaveTemps } = require('../electron/save_temps.cjs');
 
 const project = path.resolve(__dirname, '..');
 const python = process.platform === 'win32' ? 'python' : 'python3';
@@ -21,6 +22,7 @@ const replacement = Buffer.alloc(1024, 0x75);
 // Function = Make Remote Save
 async function fixture(t, { failOperation = '' } = {}) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'garlic-region-api-')));
+  const temporaryStore = new SaveTemps(path.join(root, 'temporary'));
   let server;
   t.after(async () => {
     if (server) {
@@ -28,6 +30,7 @@ async function fixture(t, { failOperation = '' } = {}) {
       server.closeAllConnections();
       await closed;
     }
+    await temporaryStore.close();
     await fs.rm(root, { recursive: true, force: true });
   });
   const workspace = path.join(root, 'workspace');
@@ -98,7 +101,7 @@ async function fixture(t, { failOperation = '' } = {}) {
     sender: { isDestroyed: () => false, send: (_channel, event) => events.push(event) },
     serverUrl: `http://127.0.0.1:${server.address().port}`, workerKey: 'test-key',
     useRemoteOracle: true, platform: 'ps5', accountId: targetAccount,
-    python, resourceRoot: project, workDir: project, userDataRoot,
+    python, resourceRoot: project, workDir: project, userDataRoot, temporaryStore,
     pollIntervalMs: 1, timeoutMs: 10000,
   };
   async function uploadedWorkspace(index) {
@@ -148,7 +151,7 @@ for (const size of [96, 1024]) {
     assert.equal(f.jobs.length, 1);
     await assertRegionUpload(f, 0, selectedKeystone);
     assert.equal((await fs.stat(output)).size > 0, true);
-    assert.deepEqual(await fs.readdir(path.join(f.userDataRoot, 'save-editor')), []);
+    assert.deepEqual(await fs.readdir(f.options.temporaryStore.root), []);
   });
 }
 
@@ -177,7 +180,7 @@ test('remote ReRegion of an encrypted save decrypts then encrypts with the chose
   assert.equal(f.jobs[0].includeSceSys, 'true');
   await assertRegionUpload(f, 1);
   assert.equal(await fs.readFile(input, 'utf8'), 'original encrypted image');
-  assert.deepEqual(await fs.readdir(path.join(f.userDataRoot, 'save-editor')), []);
+  assert.deepEqual(await fs.readdir(f.options.temporaryStore.root), []);
 });
 
 for (const phase of ['decrypt', 'encrypt']) {
@@ -197,7 +200,7 @@ for (const phase of ['decrypt', 'encrypt']) {
     assert.ok(f.events.some(event => event.type === 'status' && event.message === `${phase}: failed`));
     assert.equal(await fs.readFile(input, 'utf8'), 'original encrypted image');
     await assert.rejects(fs.access(output), { code: 'ENOENT' });
-    assert.deepEqual(await fs.readdir(path.join(f.userDataRoot, 'save-editor')), []);
+    assert.deepEqual(await fs.readdir(f.options.temporaryStore.root), []);
     await f.assertOriginal();
   });
 }
@@ -237,5 +240,5 @@ test('local ReRegion keeps its keystone by default and uses a chosen replacement
     await f.assertOriginal();
   }
   assert.deepEqual(f.requests, []);
-  assert.deepEqual(await fs.readdir(path.join(f.userDataRoot, 'save-editor')), []);
+  assert.deepEqual(await fs.readdir(f.options.temporaryStore.root), []);
 });

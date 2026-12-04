@@ -4,6 +4,7 @@ const { otherDataPath } = require('./folder_paths.js');
 const fs = require('node:fs');
 const fsPromises = require('node:fs/promises');
 const path = require('node:path');
+const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
@@ -31,8 +32,55 @@ let jobsClosing = false;
 const externalWorkspaces = new Map();
 const preparedResigns = new Map();
 const decryptedResults = new Map();
+const temporaryStores = new Set();
 
-// Function Save Shutdown
+// Function = Save Temporary Store
+function createTemporaryStore(root = os.tmpdir()) {
+  const store = SaveTemps.system(root);
+  temporaryStores.add(store);
+  return store;
+}
+
+// Function = Resolve Export Path
+async function resolveExportPath(selected) {
+  try { return await fsPromises.realpath(selected); }
+  catch (error) {
+    const parent = path.dirname(selected);
+    if (error.code !== 'ENOENT' || parent === selected) throw error;
+    // A dangling link has no usable export destination.
+    const entry = await fsPromises.lstat(selected).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    if (entry) throw new Error(i18n.t('Choose an export destination without broken links.'));
+    return path.join(await resolveExportPath(parent), path.basename(selected));
+  }
+}
+
+// Function = Check Export Folder
+async function requireExportPath(destination) {
+  const selected = path.resolve(destination);
+  const parent = await resolveExportPath(path.dirname(selected));
+  const throughParent = path.join(parent, path.basename(selected));
+  const target = await resolveExportPath(throughParent);
+  for (const store of temporaryStores) {
+    const canonical = path.join(await resolveExportPath(store.systemBase), path.relative(store.systemBase, store.root));
+    for (const [root, candidate] of [[store.root, selected], [canonical, throughParent], [canonical, target]]) {
+      const relative = path.relative(root, candidate);
+      if (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
+        throw new Error(i18n.t('Choose an export folder outside GarlicTransfer’s temporary workspaces.'));
+      }
+    }
+  }
+  return target;
+}
+
+// Function = Cleanup Warning
+function warnTemporaryCleanup(error) {
+  console.warn('Could not remove temporary save:', error.message);
+}
+
+// Function = Save Shutdown
 async function stopSaveJobs() {
   jobsClosing = true;
   const job = activeJob;
@@ -40,7 +88,13 @@ async function stopSaveJobs() {
     job.controller.abort();
     await job.done;
   }
-  await Promise.all([...externalWorkspaces.values(), ...preparedResigns.values(), ...decryptedResults.values()].map(record => record.release()));
+  const records = [...externalWorkspaces.values(), ...preparedResigns.values(), ...decryptedResults.values()];
+  await Promise.all(records.map(record => record.release().catch(warnTemporaryCleanup)));
+  await Promise.all([...temporaryStores].map(async store => {
+    await store.close().catch(warnTemporaryCleanup);
+    if (!store.records.size) temporaryStores.delete(store);
+  }));
+  externalWorkspaces.clear(); preparedResigns.clear(); decryptedResults.clear();
 }
 
 // Function Save Cancellation
@@ -630,10 +684,11 @@ async function runBatchSaveJob(options, saves, temporary, temps, emit) {
   return { operation: 'encrypt', jobIds, output: destination, saveCount: saves.length };
 }
 
+// Function = Run Save Job
 async function runSaveJob(options, trustedInspection) {
   const {
     sender, serverUrl, workerKey, operation, accountId = '', inputs: selectedInputs = [], workspace: sourceWorkspace,
-    output, python, resourceRoot, workDir, userDataRoot, platform: requestedPlatform,
+    output, python, resourceRoot, workDir, platform: requestedPlatform,
     pollIntervalMs = 1000, timeoutMs = 60 * 60 * 1000,
     useRemoteOracle = true, oracleHost, ensureLocalWorker, temporaryStore, signal,
   } = options;
@@ -695,7 +750,7 @@ async function runSaveJob(options, trustedInspection) {
     if (sender && !sender.isDestroyed()) sender.send('save-editor:event', { type, ...detail });
   };
   emit('status', { message: `Preparing ${operation}…` });
-  const temps = temporaryStore || new SaveTemps(path.join(userDataRoot, 'save-editor'));
+  const temps = temporaryStore || createTemporaryStore();
   const releaseWorkspace = temps.use(workspace);
   let temporary;
   let keepWorkspace = false;
@@ -830,8 +885,11 @@ async function runSaveJob(options, trustedInspection) {
       info.platform = platform;
       checkCanceled(signal);
       await fsPromises.rm(path.join(uploadRoot, 'local-input.zip'), { force: true });
+      const result = { operation, platform, jobId, workspace: workspaceRoot, info, temporaryId: temporary.id };
+      if (options.retainDecryptedArchive !== false) result.archivePath = resultPath;
+      else await fsPromises.unlink(resultPath);
       keepWorkspace = true;
-      return { operation, platform, jobId, archivePath: resultPath, workspace: workspaceRoot, info, temporaryId: temporary.id };
+      return result;
     }
     emit('status', { message: `${operation === 'resign' ? 'Resigned' : 'Encrypted'} save is ready.` });
     return { operation, platform, jobId, output: resultPath };
@@ -842,6 +900,7 @@ async function runSaveJob(options, trustedInspection) {
   } finally {
     if (temporary && !keepWorkspace) await temps.release(temporary.id).catch(error => emit('log', { message: `Temporary cleanup: ${error.message}` }));
     await releaseWorkspace().catch(error => emit('log', { message: `Workspace cleanup: ${error.message}` }));
+    if (!temporaryStore && !temps.records.size) temporaryStores.delete(temps);
   }
 }
 
@@ -886,11 +945,10 @@ async function planLocalFolderSaves(workspace, options, signal) {
   return planned;
 }
 
-// Register save-editor actions.
+// Function = Register Save Editor
 function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot, workDir, pcStore, storageAccess = action => action(), localFolder,
   requireLocalFolderAvailable, ensureLocalWorker, titleName, requireStableNetwork }) {
-  const userDataRoot = app.getPath('userData');
-  const temporaryStore = new SaveTemps(path.join(userDataRoot, 'save-editor'));
+  const temporaryStore = createTemporaryStore(app.getPath('temp'));
 
   // Function = Release Job Files
   async function releaseJobFiles(event, cleanup) {
@@ -1004,32 +1062,45 @@ function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot,
     await fsPromises.unlink(selected);
     return workspaceInfo(root, undefined, titleName);
   }));
-  ipcMain.handle('save-editor:download-file', (event, { root, path: relative }) => useWorkspace(event, root, async () => {
-    const result = await dialog.showSaveDialog({ defaultPath: path.basename(relative) });
-    if (result.canceled) return null;
-    await checkExportDestination(result.filePath, root);
-    await fsPromises.copyFile(resolveInside(root, relative), result.filePath);
-    return result.filePath;
-  }));
-  ipcMain.handle('save-editor:download-archive', (event, { archivePath }) => {
-    const decrypted = [...decryptedResults.values()].find(record => record.archive === archivePath);
-    if (decrypted) {
-      if (decrypted.sender !== event.sender || decrypted.closed) throw new Error('This decrypted save result is no longer available.');
-      return saveOperation(event, signal => useWorkspace(event, archivePath, async () => {
-        decrypted.finishing = activeJob;
+  // Function = Export Workspace File
+  function exportWorkspaceFile(event, { root, path: relative }) {
+    return useWorkspace(event, root, async () => {
+      const result = await dialog.showSaveDialog({ defaultPath: path.basename(relative) });
+      if (result.canceled) return null;
+      const target = await requireExportPath(result.filePath);
+      await checkExportDestination(target, root);
+      await fsPromises.copyFile(resolveInside(root, relative), target);
+      return result.filePath;
+    });
+  }
+  ipcMain.handle('save-editor:download-file', exportWorkspaceFile);
+  // Function = Export Decrypted ZIP
+  function exportDecryptedZip(event, temporaryId) {
+    return saveOperation(event, signal => {
+      const record = decryptedResults.get(temporaryId);
+      if (!record || record.sender !== event.sender || record.closed) throw new Error(i18n.t('This decrypted save result is no longer available.'));
+      return useWorkspace(event, record.workspace, async () => {
+        record.finishing = activeJob;
         try {
-          const result = await waitForSave(dialog.showSaveDialog({ defaultPath: decrypted.defaultName }), signal);
+          const result = await waitForSave(dialog.showSaveDialog({ defaultPath: record.defaultName }), signal);
           if (result.canceled || !result.filePath) return null;
-          return await exportResignedResult(decrypted, result.filePath, signal);
-        } finally { decrypted.finishing = null; }
-      }));
-    }
+          await requireExportPath(result.filePath);
+          return await exportResignedResult(record, result.filePath, signal);
+        } finally { record.finishing = null; }
+      });
+    });
+  }
+  ipcMain.handle('save-editor:export-decrypted', exportDecryptedZip);
+
+  // Function = Download Archive
+  function downloadArchive(event, { archivePath }) {
     return useWorkspace(event, archivePath, async () => {
       const external = [...externalWorkspaces.values()].some(record => record.workspace === archivePath && record.sender === event.sender);
       const info = external ? await workspaceInfo(archivePath, undefined, titleName) : null;
       const defaultPath = external ? archiveFileName(info.gameName, info.titleId, 'decrypt') : path.basename(archivePath);
       const result = await dialog.showSaveDialog({ defaultPath });
       if (result.canceled) return null;
+      await requireExportPath(result.filePath);
       await checkExportDestination(result.filePath);
       if (external) {
         await publishWorkspaceZip({ output: result.filePath, workspace: archivePath, python, resourceRoot, workDir }, 'pack', archivePath);
@@ -1038,7 +1109,8 @@ function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot,
       }
       return result.filePath;
     });
-  });
+  }
+  ipcMain.handle('save-editor:download-archive', downloadArchive);
   ipcMain.handle('save-editor:show', (_event, selected) => shell.showItemInFolder(selected));
   ipcMain.handle('save-editor:backup-local', async (_event, { assets, entryId, filename, localSource, storageRoot }) => {
     if (localSource === 'localfolder') {
@@ -1091,7 +1163,7 @@ function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot,
       const output = path.join(replacement.directory, 'encrypted.zip');
       const result = await runSaveJob({
         ...options, operation: 'encrypt', output, singleSaveOnly: true,
-        sender: event.sender, python, resourceRoot, workDir, userDataRoot,
+        sender: event.sender, python, resourceRoot, workDir,
         ensureLocalWorker, temporaryStore, signal, titleName,
       });
       const imageRoot = path.join(replacement.directory, 'image');
@@ -1105,7 +1177,7 @@ function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot,
   }));
   // Function = Worker Options
   function jobOptions(event, options, signal) {
-    return { ...options, sender: event.sender, python, resourceRoot, workDir, userDataRoot,
+    return { ...options, sender: event.sender, python, resourceRoot, workDir,
       ensureLocalWorker, temporaryStore, signal, titleName };
   }
 
@@ -1212,7 +1284,7 @@ function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot,
   }
 
   // Function = Decrypt Selected Saves
-  async function decryptSelectedSaves(event, options, selected, signal, { archive = true } = {}) {
+  async function decryptSelectedSaves(event, options, selected, signal) {
     const chunks = [];
     let count = 0;
     for (const save of selected.selections) {
@@ -1233,7 +1305,7 @@ function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot,
         const result = await runSaveJob(jobOptions(event, { ...options, operation: 'decrypt',
           inputs: [...new Set(chunk.flatMap(save => save.inputs))], platform: selected.platform,
           workspace: undefined, output: undefined, targetTitleId: undefined, replacementKeystone: undefined,
-          titleId: selected.scope?.titleId || undefined,
+          titleId: selected.scope?.titleId || undefined, retainDecryptedArchive: false,
         }, signal), { inputInspection: selected.inputInspection });
         outputs.push({ result, names });
         await checkDecryptedSelection(result, names, selected.scope, signal);
@@ -1252,10 +1324,8 @@ function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot,
         await fsPromises.cp(result.workspace, destination, { recursive: true, force: false, errorOnExist: true, preserveTimestamps: true });
         checkCanceled(signal);
       }
-      const archivePath = archive ? path.join(combined.directory, 'decrypted.zip') : undefined;
-      if (archive) await runZip(python, resourceRoot, workDir, 'pack', workspace, archivePath, { signal });
       const info = await workspaceInfo(workspace, undefined, titleName, signal);
-      const result = { operation: 'decrypt', platform: selected.platform, workspace, archivePath, info, temporaryId: combined.id };
+      const result = { operation: 'decrypt', platform: selected.platform, workspace, info, temporaryId: combined.id };
       kept = combined.id;
       return result;
     } finally {
@@ -1299,7 +1369,7 @@ function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot,
   function keepOwnedResult(registry, event, temp, details) {
     const sender = event.sender;
     const record = { ...details, sender, directory: temp.directory, temporaryId: temp.id, closed: false, finishing: null };
-    const closed = () => { record.release().catch(error => console.warn('Could not remove temporary save:', error.message)); };
+    const closed = () => { record.release().catch(warnTemporaryCleanup); };
     record.release = async (cancel = true) => {
       record.closed = true;
       if (cancel && record.finishing && activeJob === record.finishing) activeJob.controller.abort();
@@ -1408,7 +1478,7 @@ function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot,
   }
 
   // Function = Decrypt Game Selection
-  ipcMain.handle('save-editor:decrypt-selection', (event, options) => saveOperation(event, signal => storageAccess(async paths => {
+  ipcMain.handle('save-editor:decrypt-selection', (event, options) => saveOperation(event, signal => storageAccess(async function openGameWorkspace(paths) {
     const selected = await inspectSaveSelection(options, paths, signal, true);
     let result, retained = false;
     try {
@@ -1416,7 +1486,7 @@ function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot,
       checkCanceled(signal);
       if (event.sender.isDestroyed?.()) throw cancellationError();
       keepOwnedResult(decryptedResults, event, { id: result.temporaryId, directory: path.dirname(result.workspace) }, {
-        originals: selected.originals, archive: result.archivePath, workspace: result.workspace,
+        originals: selected.originals, workspace: result.workspace,
         defaultName: archiveFileName(titleName(selected.scope?.titleId), selected.scope?.titleId, 'decrypt'),
       });
       retained = true;
@@ -1448,7 +1518,7 @@ function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot,
   }, options?.entryId, options?.storageRoot)));
 
   // Function = Prepare Resign
-  ipcMain.handle('save-editor:prepare-resign', (event, options) => saveOperation(event, signal => storageAccess(async paths => {
+  ipcMain.handle('save-editor:prepare-resign', (event, options) => saveOperation(event, signal => storageAccess(async function prepareResign(paths) {
     if ([...preparedResigns.values()].some(record => record.sender === event.sender && !record.closed)) {
       throw new Error('Finish or cancel the prepared resigned save before resigning another save.');
     }
@@ -1466,7 +1536,7 @@ function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot,
       temp = await temporaryStore.create('resigned-');
       let files, archives, platform;
       if (options.localSource === 'localfolder') {
-        decrypted = await decryptSelectedSaves(event, settings, selected, signal, { archive: false });
+        decrypted = await decryptSelectedSaves(event, settings, selected, signal);
         const planned = await planLocalFolderSaves(decrypted.workspace, settings, signal);
         ({ files, archives } = await localFolderResults(event, settings, planned, temp, signal));
         platform = planned[0].platform;
@@ -1665,7 +1735,7 @@ function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot,
   }, undefined, options.localRoot)));
 
   // Function = Save Job
-  ipcMain.handle('save-editor:job', (event, options) => saveOperation(event, async signal => {
+  ipcMain.handle('save-editor:job', (event, options) => saveOperation(event, async function runEditorJob(signal) {
     if (options.operation !== 'decrypt') return runSaveJob(jobOptions(event, options, signal));
     const inspection = createInspectionContext({ signal });
     const selected = await inspectInputs(options.inputs || [], { python, resourceRoot, workDir, signal, inspection });
@@ -1674,12 +1744,12 @@ function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot,
     })));
     let result, retained = false;
     try {
-      result = await runSaveJob(jobOptions(event, { ...options, inputs: selected.inputs }, signal), { inputInspection: inspection });
+      result = await runSaveJob(jobOptions(event, { ...options, inputs: selected.inputs, retainDecryptedArchive: false }, signal), { inputInspection: inspection });
       await checkSelectionSnapshot(originals);
       checkCanceled(signal);
       if (event.sender.isDestroyed?.()) throw cancellationError();
       keepOwnedResult(decryptedResults, event, { id: result.temporaryId, directory: path.dirname(result.workspace) }, {
-        originals, archive: result.archivePath, workspace: result.workspace, defaultName: path.basename(result.archivePath),
+        originals, workspace: result.workspace, defaultName: 'decrypted.zip',
       });
       retained = true;
       return result;

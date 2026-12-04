@@ -25,7 +25,7 @@ async function until(condition, message) {
 
 // Function Test Locator
 async function app(t, settings = {}, bridge = {}) {
-  const errors = [], calls = { discover: [], pairing: [], closeFlush: null, closeResume: null };
+  const errors = [], calls = { discover: [], pairing: [], closeFlush: null, closeResume: null, appearanceReady: false };
   const virtualConsole = new VirtualConsole();
   virtualConsole.on('jsdomError', error => errors.push(error.message));
   let discover = async () => plain(consoles);
@@ -37,6 +37,7 @@ async function app(t, settings = {}, bridge = {}) {
       window.saveTransfer.getSkins = async () => loader.loadSkins(bundled, '/nonexistent');
       window.saveTransfer.getSkinMascot = async id => loader.getSkinMascot(bundled, '/nonexistent', id);
       window.saveTransfer.openSkinsFolder = async () => '/Skins';
+      window.saveTransfer.appearanceReady = async () => { calls.appearanceReady = true; };
       const getSettings = window.saveTransfer.getSettings;
       window.saveTransfer.getSettings = async () => ({ ...await getSettings(), oracleHost: '', jbFirmwareLimit: '13.60', ...settings });
       window.saveTransfer.discover = async value => { calls.discover.push(plain(value)); return discover(value); };
@@ -51,7 +52,7 @@ async function app(t, settings = {}, bridge = {}) {
   t.after(() => dom.window.close());
   await new Promise(resolve => dom.window.addEventListener('load', resolve, { once: true }));
   const document = dom.window.document;
-  await until(() => document.getElementById('appVersion').textContent, 'The locator app did not load settings');
+  await until(() => document.getElementById('appVersion').textContent && calls.appearanceReady, 'The locator app did not finish startup');
   const f = { dom, window: dom.window, document, errors, calls, setDiscover: callback => { discover = callback; } };
   f.find = async () => {
     const count = calls.discover.length;
@@ -113,7 +114,7 @@ test('Windows network controls stay beside the selected console on Locate PS5 in
   await until(() => f.window.cmpFixture.calls.settings.length > saved, 'The automatic interface preference was not saved');
   assert.equal(f.window.cmpFixture.calls.settings.at(-1).interface, '');
   el('networkProperties').click();
-  for (const id of ['discoverBtn', 'manualConnectBtn', 'downloadBtn', 'uploadBtn', 'pairBtn']) assert.equal(el(id).disabled, true, id);
+  for (const id of ['discoverBtn', 'manualConnectBtn', 'downloadBtn', 'uploadBtn']) assert.equal(el(id).disabled, true, id);
   assert.equal(radio(f, 'ofw', consoles[0].host).disabled, true);
   completeOpen({ opened: 'connections', interfaceAlias: adapter.interfaceAlias });
   await until(() => el('networkInstructions').textContent.includes('right-click Ethernet'), 'Adapter instructions were not displayed');
@@ -124,7 +125,7 @@ test('Windows network controls stay beside the selected console on Locate PS5 in
   assert.equal(el('preferIpv6'), null);
   assert.equal(f.window.options().preferIpv6, 'auto');
   assert.match(el('networkStatus').textContent, /Automatic: IPv6/);
-  for (const id of ['discoverBtn', 'manualConnectBtn', 'downloadBtn', 'uploadBtn', 'pairBtn']) assert.equal(el(id).disabled, false, id);
+  for (const id of ['discoverBtn', 'manualConnectBtn', 'downloadBtn', 'uploadBtn']) assert.equal(el(id).disabled, false, id);
   assert.equal(el('networkStatus').title, ready.linkLocalAddress);
   assert.equal(f.document.body.dataset.layout, 'cmp');
   for (const page of ['download', 'upload', 'library', 'settings']) {
@@ -194,7 +195,7 @@ test('clicking Public and Private changes the routed Windows profile after confi
   await until(() => confirmations.length === 1, 'Profile change did not ask for confirmation');
   assert.match(confirmations[0], /Ethernet from Public to Private/);
   assert.match(confirmations[0], /administrator approval/);
-  for (const id of ['networkProfile', 'networkProperties', 'networkRefresh', 'firewallHelperBtn', 'discoverBtn', 'manualConnectBtn', 'downloadBtn', 'uploadBtn', 'pairBtn']) {
+  for (const id of ['networkProfile', 'networkProperties', 'networkRefresh', 'firewallHelperBtn', 'discoverBtn', 'manualConnectBtn', 'downloadBtn', 'uploadBtn']) {
     assert.equal(el(id).disabled, true, id);
   }
   assert.deepEqual(changes, []);
@@ -601,7 +602,7 @@ test('rescanning preserves a chosen target profile and detects a changed console
   const started = { pairing: 0, inventory: 0 };
   window.saveTransfer.pair = async () => { started.pairing++; };
   window.saveTransfer.inventory = async () => { started.inventory++; return { entries: [], users: [] }; };
-  for (const id of ['downloadBtn', 'uploadBtn', 'confirmUploadBtn', 'pairBtn']) {
+  for (const id of ['downloadBtn', 'uploadBtn', 'confirmUploadBtn']) {
     assert.equal(document.getElementById(id).disabled, true, `${id} allowed a console identity mismatch`);
     document.getElementById(id).dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   }
@@ -772,10 +773,10 @@ test('per-console pairing details ignore stale results and refresh after pairing
   await until(() => responses.length === 2, 'The changed firmware pairing status was not requested');
   assert.deepEqual(requests, [{ hostId: 'HELPER', systemVersion: '13600000' }, { hostId: 'HELPER', systemVersion: '14220000' }]);
   responses[1]({ status: 'previous' });
-  await until(() => document.querySelector('#consoleLocatorRows tr[data-host]').textContent.includes('Pair again'), 'Previous-version pairing was not displayed');
+  await until(() => document.querySelector('#consoleLocatorRows tr[data-host]').textContent.includes('Re-Pair'), 'Previous-version pairing was not displayed');
   responses[0]({ status: 'paired' });
   await until(() => !document.getElementById('discoverBtn').disabled, 'Discovery remained disabled');
-  assert.match(document.querySelector('#consoleLocatorRows tr[data-host]').textContent, /Pair again/);
+  assert.match(document.querySelector('#consoleLocatorRows tr[data-host]').textContent, /Re-Pair/);
   radio(f, 'ofw', consoles[0].host).click();
   window.cmpFixture.emit({ type: 'paired', message: 'Paired successfully' });
   await until(() => responses.length === 3, 'A pairing event did not refresh the row status');
@@ -866,9 +867,8 @@ test('pairing uses one ordered batch and changes only badges while preserving ro
   const observer = new window.MutationObserver(records => mutations.push(...records));
   observer.observe(document.getElementById('consoleLocatorRows'), { subtree: true, childList: true, characterData: true, attributes: true });
   responses[0]([{ status: 'paired' }, { status: 'previous' }, { status: 'unpaired' }]);
-  await until(() => row.querySelector('[data-pairing="previous"]')
-    && document.getElementById('pairingState').textContent.includes('another firmware'),
-  'The ordered batch result did not update the row and selected pairing panel');
+  await until(() => row.querySelector('[data-pairing="previous"] .console-pair-button')?.textContent === 'Re-Pair',
+    'The ordered batch result did not update the row pairing button');
   mutations.push(...observer.takeRecords()); observer.disconnect();
   assert.ok(mutations.length, 'The pairing response made no badge updates');
   assert.ok(mutations.every(record => {
@@ -896,37 +896,39 @@ test('stale pairing batches cannot restore a green selected identity after its I
   assert.equal(responses.length, 2);
   assert.equal(document.getElementById('sidebarConsole').classList.contains('connected'), false);
   assert.match(document.getElementById('sidebarConsoleName').textContent, /Choose OFW/);
-  assert.equal(document.getElementById('pairingState').classList.contains('paired'), false);
-  assert.match(document.getElementById('pairingState').textContent, /Choose the OFW/);
+  assert.equal(document.getElementById('downloadBtn').disabled, true);
+  assert.equal(document.getElementById('pairingState'), null);
   responses[0]([{ status: 'paired' }]);
   responses[1]([{ status: 'paired' }]);
   await until(() => document.querySelector('#consoleLocatorRows [data-pairing="paired"]'), 'The new console badge did not receive its own result');
   assert.equal(document.getElementById('sidebarConsole').classList.contains('connected'), false);
-  assert.equal(document.getElementById('pairingState').classList.contains('paired'), false);
-  assert.match(document.getElementById('pairingState').textContent, /Choose the OFW/);
+  assert.equal(document.getElementById('downloadBtn').disabled, true);
+  assert.equal(document.getElementById('pairingState'), null);
   radio(f, 'ofw', consoles[1].host).click();
   assert.equal(document.getElementById('sidebarConsole').classList.contains('connected'), true);
-  assert.equal(document.getElementById('pairingState').classList.contains('paired'), true);
+  assert.equal(document.querySelector('#consoleLocatorRows [data-pairing="paired"] .console-pair-button').textContent, 'Paired');
   assert.equal(responses.length, 2, 'The explicitly selected row should reuse its checked pairing result');
   assert.deepEqual(f.errors, []);
 });
 
-test('a late legacy pairing check cannot mark an unconfirmed replacement console as paired', async t => {
+test('a hidden legacy selection cannot create a separate pairing action or confirm a replacement console', async t => {
   const f = await app(t);
   const { document, window } = f;
-  let finish, checked = false;
-  window.saveTransfer.pairingStatus = () => new Promise(resolve => { finish = resolve; }).then(result => { checked = true; return result; });
+  let checks = 0;
+  window.saveTransfer.pairingStatus = async () => { checks++; return true; };
   const option = document.createElement('option');
   option.value = consoles[1].host; option.dataset.hostId = 'TARGET'; option.dataset.firmware = '14220000';
   option.textContent = 'Original target'; document.getElementById('consoleSelect').appendChild(option);
   document.getElementById('consoleSelect').value = option.value;
   document.getElementById('consoleSelect').dispatchEvent(new window.Event('change'));
-  await until(() => typeof finish === 'function', 'The legacy target did not request pairing status');
+  assert.equal(checks, 0, 'Pairing now belongs only to discovered console rows');
+  assert.equal(document.getElementById('pairBtn'), null);
+  assert.equal(document.getElementById('pairingState'), null);
   window.saveTransfer.pairingInfos = async () => [{ status: 'paired' }];
   f.setDiscover(async () => [{ ...consoles[1], hostId: 'NEW-TARGET' }]); await f.find();
-  finish(true); await until(() => checked, 'The old pairing check did not settle');
-  assert.equal(document.getElementById('pairingState').classList.contains('paired'), false);
-  assert.match(document.getElementById('pairingState').textContent, /Choose the OFW/);
+  await until(() => document.querySelector('#consoleLocatorRows [data-pairing="paired"]'), 'The discovered row did not receive its own status');
+  assert.equal(checks, 0);
+  assert.equal(document.getElementById('downloadBtn').disabled, true);
   assert.equal(document.getElementById('sidebarConsole').classList.contains('connected'), false);
   assert.deepEqual(f.errors, []);
 });

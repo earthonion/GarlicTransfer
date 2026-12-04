@@ -39,6 +39,12 @@
       <details id="skinWarnings" class="skin-warnings" hidden><summary id="skinWarningSummary">Skin warnings</summary><ul id="skinWarningList"></ul></details>
     </div>
     <div class="sidebar-footer">
+      <div id="privacySidebar" class="privacy-sidebar">
+        <label id="privacyToggleLabel" class="checkbox" title="Hides personal details, network addresses, account IDs, local paths and activity logs in GarlicTransfer. Save filenames stay visible. System file dialogs are not hidden."><input id="youtubeMode" type="checkbox" aria-describedby="privacyModeHint youtubeModeStatus"> Privacy</label>
+        <span id="privacyModeHint" hidden>Hides personal details, network addresses, account IDs, local paths and activity logs in GarlicTransfer. Save filenames stay visible. System file dialogs are not hidden.</span>
+        <p id="youtubeModeStatus" class="hint privacy-status" role="status" aria-live="polite"></p>
+        <button id="privacyRetryBtn" type="button" aria-describedby="youtubeModeStatus" hidden>Retry</button>
+      </div>
       <div id="sidebarConsole" class="console-badge">
         <span class="status-dot"></span>
         <div class="console-info">
@@ -118,12 +124,6 @@
         </div>
 
         <div id="pairingCard" class="card">
-          <h3>Pairing</h3>
-          <p class="card-hint">Pair your PS5 once to enable save transfers without a jailbroken console on the same network.</p>
-          <div class="pair-group">
-            <button id="pairBtn" type="button" disabled>Pair this PS5</button>
-            <span id="pairingState" class="pairing-hint">Discover a PS5 to check pairing.</span>
-          </div>
           <div class="pairing-preference">
             <div class="pairing-preference-copy">
               <label id="rememberPairingLabel" for="rememberPairing">Remember PS5 pairing</label>
@@ -395,13 +395,6 @@
             <select id="uiLanguage"><option value="auto">Automatic (system language)</option></select>
           </label>
           <p class="card-hint">Saving a different language reloads this window when it is safe to do so.</p>
-        </div>
-
-        <div id="privacySidebar" class="card privacy-sidebar">
-          <h3>Privacy</h3>
-          <label class="checkbox"><input id="youtubeMode" type="checkbox" aria-describedby="privacyModeHint youtubeModeStatus"> Privacy mode</label>
-          <p id="youtubeModeStatus" class="hint" role="status" aria-live="polite"></p>
-          <p id="privacyModeHint" class="hint">App only. System file dialogs stay visible.</p>
         </div>
 
         <div class="card">

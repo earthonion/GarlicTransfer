@@ -283,7 +283,25 @@ test('original game Export cannot overwrite a hardlink to a hidden PS4 companion
 for (const failure of ['partial', 'wrongTitle']) test(`game Decrypt rejects a ${failure} worker result`, async t => {
   const f = await fixture(t, { [failure]: true });
   await assert.rejects(f.call('save-editor:decrypt-selection', f.options));
-  assert.equal(f.calls.length, 1); await originalFiles(f);
+  assert.equal(f.calls.length, 1);
+  for (const job of f.calls) await assert.rejects(fs.access(path.dirname(job.resultPath)), { code: 'ENOENT' });
+  await originalFiles(f);
+});
+
+// Function = Check ZIP Cleanup Failure
+test('a failed worker ZIP removal does not publish an editor result or strand the extracted save', async t => {
+  const f = await fixture(t);
+  const unlink = fs.unlink.bind(fs);
+  t.mock.method(fs, 'unlink', filename => {
+    if (f.calls.some(job => job.resultPath === filename)) throw new Error('Synthetic ZIP cleanup failure');
+    return unlink(filename);
+  });
+  const request = { ...f.options, operation: 'decrypt', inputs: [...f.originals.keys()].slice(0, 1), retainDecryptedArchive: true };
+  await assert.rejects(f.call('save-editor:job', request), /Synthetic ZIP cleanup failure/);
+  assert.equal(f.calls.length, 1);
+  await assert.rejects(fs.access(path.dirname(f.calls[0].resultPath)), { code: 'ENOENT' });
+  assert.equal(f.owner.listenerCount('destroyed'), 0);
+  await originalFiles(f);
 });
 
 test('LocalFolder game Decrypt processes every selected archive independently', async t => {
@@ -291,8 +309,8 @@ test('LocalFolder game Decrypt processes every selected archive independently', 
   const result = await f.call('save-editor:decrypt-selection', f.options);
   assert.equal(f.calls.length, 2); assert.ok(f.calls.every(job => job.operation === 'decrypt' && job.mains.length === 1));
   assert.equal(f.io.inspections.length, 1);
-  assert.equal(f.io.commands.filter(args => args[2] === 'pack' && args.at(-1).includes('decrypted-group-')).length, 1);
-  assert.equal((await fs.stat(result.archivePath)).isFile(), true);
+  assert.equal(f.io.commands.filter(args => args[2] === 'pack').length, 0);
+  assert.deepEqual(await fs.readdir(path.dirname(result.workspace)), ['workspace']);
   assert.equal(result.info.files.filter(file => file.path.endsWith('/sce_sys/param.sfo')).length, 2);
   assert.equal(result.info.saves.length, 2); await originalFiles(f);
   await f.call('save-editor:release-temporary', result.temporaryId);
@@ -332,21 +350,21 @@ test('a ZIP changed while its first inspection completes cannot reach a worker t
 test('decrypted game Export protects original ZIPs and hardlinks while Cancel keeps the workspace open', async t => {
   const f = await fixture(t, { platform: 'ps4', localFolder: true });
   const opened = await f.call('save-editor:decrypt-selection', f.options);
-  assert.equal(await f.call('save-editor:download-archive', { archivePath: opened.archivePath }), null);
+  assert.equal(await f.call('save-editor:export-decrypted', opened.temporaryId), null);
   assert.equal((await fs.stat(opened.workspace)).isDirectory(), true);
   const originals = [...f.originals.keys()];
   f.paths.push(originals[0]);
-  await assert.rejects(f.call('save-editor:download-archive', { archivePath: opened.archivePath }));
+  await assert.rejects(f.call('save-editor:export-decrypted', opened.temporaryId));
   const alias = path.join(f.root, 'original-alias.zip');
   try { await fs.link(originals[1], alias); }
   catch (error) { if (!['EPERM', 'EACCES', 'ENOSYS', 'ENOTSUP'].includes(error.code)) throw error; }
   if (await fs.lstat(alias).catch(() => null)) {
     f.paths.push(alias);
-    await assert.rejects(f.call('save-editor:download-archive', { archivePath: opened.archivePath }));
+    await assert.rejects(f.call('save-editor:export-decrypted', opened.temporaryId));
     assert.deepEqual(await fs.readFile(alias), f.originals.get(originals[1]));
   }
   const output = path.join(f.root, 'decrypted-copy.zip'); f.paths.push(output);
-  assert.equal(await f.call('save-editor:download-archive', { archivePath: opened.archivePath }), output);
+  assert.equal(await f.call('save-editor:export-decrypted', opened.temporaryId), output);
   assert.equal(Object.keys(readZip(output)).filter(name => name.endsWith('/sce_sys/param.sfo')).length, 2);
   assert.equal((await fs.stat(opened.workspace)).isDirectory(), true);
   await originalFiles(f);
@@ -358,21 +376,25 @@ test('single decrypted Export protects the selected PS4 image and its detected c
   const input = path.join(f.game, 'sdimg_SLOT1'), companion = path.join(f.game, 'SLOT1.bin');
   const opened = await f.call('save-editor:job', { ...f.options, operation: 'decrypt', inputs: [input] });
   assert.deepEqual(Object.keys(f.calls[0].files).sort(), ['SLOT1.bin', 'sdimg_SLOT1']);
-  assert.equal(await f.call('save-editor:download-archive', { archivePath: opened.archivePath }), null);
+  assert.equal(await f.call('save-editor:export-decrypted', opened.temporaryId), null);
+  const inside = path.join(opened.workspace, 'exported.zip');
+  f.paths.push(inside);
+  await assert.rejects(f.call('save-editor:export-decrypted', opened.temporaryId), /outside GarlicTransfer/);
+  await assert.rejects(fs.access(inside), { code: 'ENOENT' });
   for (const destination of [input, companion]) {
     f.paths.push(destination);
-    await assert.rejects(f.call('save-editor:download-archive', { archivePath: opened.archivePath }), /original save/i);
+    await assert.rejects(f.call('save-editor:export-decrypted', opened.temporaryId), /original save/i);
   }
   const alias = path.join(f.root, 'companion-alias.zip');
   try { await fs.link(companion, alias); }
   catch (error) { if (!['EPERM', 'EACCES', 'ENOSYS', 'ENOTSUP'].includes(error.code)) throw error; }
   if (await fs.lstat(alias).catch(() => null)) {
     f.paths.push(alias);
-    await assert.rejects(f.call('save-editor:download-archive', { archivePath: opened.archivePath }), /original save/i);
+    await assert.rejects(f.call('save-editor:export-decrypted', opened.temporaryId), /original save/i);
     assert.deepEqual(await fs.readFile(alias), f.originals.get(companion));
   }
   const output = path.join(f.root, 'single-decrypted.zip'); f.paths.push(output);
-  assert.equal(await f.call('save-editor:download-archive', { archivePath: opened.archivePath }), output);
+  assert.equal(await f.call('save-editor:export-decrypted', opened.temporaryId), output);
   assert.equal(Object.keys(readZip(output)).filter(name => name.endsWith('/sce_sys/param.sfo')).length, 1);
   assert.equal((await fs.stat(opened.workspace)).isDirectory(), true);
   await originalFiles(f);
@@ -386,11 +408,11 @@ for (const platform of ['ps4', 'ps5']) for (const mode of ['single', 'group', 'c
     const opened = await f.call(mode === 'single' ? 'save-editor:job' : 'save-editor:decrypt-selection', mode === 'single'
       ? { ...f.options, operation: 'decrypt', inputs }
       : f.options);
-    const snapshots = new Map([[opened.archivePath, await fs.readFile(opened.archivePath)]]);
-    for (const filename of new Set(f.calls.map(job => job.resultPath))) {
-      if (mode === 'combined') await assert.rejects(fs.access(filename), { code: 'ENOENT' });
-      else snapshots.set(filename, await fs.readFile(filename));
-    }
+    assert.ok(opened.temporaryId);
+    assert.equal(Object.hasOwn(opened, 'archivePath'), false);
+    assert.equal(f.io.commands.filter(args => args[2] === 'pack').length, 0);
+    for (const job of f.calls) await assert.rejects(fs.access(job.resultPath), { code: 'ENOENT' });
+    assert.deepEqual(await fs.readdir(path.dirname(opened.workspace)), ['workspace']);
     const edited = opened.info.files.find(file => file.path.endsWith('/game.dat')).path;
     const folder = edited.slice(0, -'game.dat'.length);
     const replacement = path.join(f.root, 'replacement-source.dat'), added = path.join(f.root, 'added.dat');
@@ -404,7 +426,7 @@ for (const platform of ['ps4', 'ps5']) for (const mode of ['single', 'group', 'c
     await f.call('save-editor:delete', { root: opened.workspace, path: `${folder}remove.dat` });
     const output = path.join(f.root, 'current-decrypted.zip');
     f.paths.push(output);
-    assert.equal(await f.call('save-editor:download-archive', { archivePath: opened.archivePath }), output);
+    assert.equal(await f.call('save-editor:export-decrypted', opened.temporaryId), output);
     const first = readZip(output);
     assert.equal(first[edited]?.toString(), 'saved edit');
     assert.deepEqual(first[`${folder}replace.dat`], Buffer.from([0, 255, 1, 254]));
@@ -414,12 +436,13 @@ for (const platform of ['ps4', 'ps5']) for (const mode of ['single', 'group', 'c
     await f.call('save-editor:write', { root: opened.workspace, path: edited, data: Buffer.from('later saved edit').toString('base64') });
     await f.call('save-editor:delete', { root: opened.workspace, path: 'added.dat' });
     f.paths.push(output);
-    assert.equal(await f.call('save-editor:download-archive', { archivePath: opened.archivePath }), output);
+    assert.equal(await f.call('save-editor:export-decrypted', opened.temporaryId), output);
     const second = readZip(output);
     assert.equal(second[edited]?.toString(), 'later saved edit');
     assert.equal(Object.hasOwn(second, 'added.dat'), false);
     assert.equal(first[edited]?.toString(), 'saved edit');
-    for (const [filename, bytes] of snapshots) assert.deepEqual(await fs.readFile(filename), bytes);
+    assert.equal(f.io.commands.filter(args => args[2] === 'pack').length, 2);
+    assert.deepEqual(await fs.readdir(path.dirname(opened.workspace)), ['workspace']);
     await originalFiles(f);
     assert.equal((await fs.stat(opened.workspace)).isDirectory(), true);
     await f.call('save-editor:release-temporary', opened.temporaryId);
@@ -431,7 +454,7 @@ for (const mode of ['single', 'group']) test(`decrypted ${mode} ownership and se
     ? { ...f.options, operation: 'decrypt', inputs: [...f.originals.keys()].slice(0, 1) }
     : f.options);
   const stranger = new EventEmitter(); stranger.isDestroyed = () => false; stranger.send = () => {};
-  await assert.rejects(async () => f.call('save-editor:download-archive', { archivePath: opened.archivePath }, stranger));
+  await assert.rejects(async () => f.call('save-editor:export-decrypted', opened.temporaryId, stranger));
   await Promise.resolve().then(() => f.call('save-editor:release-temporary', opened.temporaryId, stranger)).catch(() => {});
   assert.equal((await fs.stat(opened.workspace)).isDirectory(), true);
   f.owner.closed = true; f.owner.emit('destroyed');
@@ -456,7 +479,7 @@ test('destroying the sender during decrypted Export cancels publication after it
         && path.basename(path.dirname(filename)).startsWith('.garlic-resign-')) { staged(); await gate; }
     return handle;
   });
-  const pending = f.call('save-editor:download-archive', { archivePath: opened.archivePath });
+  const pending = f.call('save-editor:export-decrypted', opened.temporaryId);
   const rejected = assert.rejects(pending, { name: 'AbortError' });
   let timer;
   try {

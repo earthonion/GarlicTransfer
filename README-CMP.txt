@@ -1,3 +1,51 @@
+GarlicTransfer - Locate PS5 Cleanup (v0.4.22)
+Source: earthonion/GarlicTransfer main 65fe5f85132596575ff466534a0fc7116bfdc646
+
+LOCATE PS5
+The Pairing column has Pair, Paired and Re-Pair buttons with short hover notes.
+Pair and Re-Pair use the normal pairing flow for that exact console.
+Right-click a saved pairing and choose Forget to clear only that console's
+pairing records, including its previous firmware records. It then shows Pair.
+Remember PS5 pairing keeps its existing behavior and restart requirement.
+A console can be the JB helper or the OFW target, with one role at a time.
+Escape and both Cancel buttons use the same pairing cancellation. If cancel
+fails, the pairing window stays open so you can retry. An old reply cannot
+close a new pairing window.
+If Forget removes only some firmware records, Locate refreshes the pairing
+status and keeps the error message visible.
+
+PRIVACY
+The sidebar Privacy checkbox sits directly above the connection status.
+Its hover note explains what is hidden. The Settings duplicate is removed.
+If saving the Privacy setting fails, use Retry to save the same choice.
+Personal details stay masked while the save is pending or has failed.
+Save filenames remain visible. The setting applies inside GarlicTransfer.
+Standard Wi-Fi and Ethernet names, network profile, IPv6 status and channel
+stay readable. Custom adapter names are masked in the summary and the profile
+confirmation. Address tooltips, network errors and personal details stay hidden.
+
+DECRYPTED WORKING FILES
+New working copies use %TMP%\GarlicTransfer\save-editor on Windows.
+Linux and macOS use a private folder for the current OS user under system temp.
+Closing a workspace waits for its cleanup. Replacing it removes the previous
+copy after the new decryption succeeds. A failed or cancelled replacement keeps
+the current workspace. App shutdown cancels save jobs before releasing owned
+temporary files. Active file operations retain their files until they finish.
+A locked file may remain in temp. Its cleanup error does not stop shutdown
+or prevent cleanup of other workspaces.
+After extraction and validation, the editor keeps the decrypted files and drops
+the temporary ZIP. Export ZIP builds a new archive from the current files,
+including saved edits. Opening a combined save group no longer packs a ZIP first.
+For individual file exports, choose a location outside GarlicTransfer's temporary
+workspaces. Closing the editor keeps your originals and exports saved outside them.
+Existing cache folders from older builds in AppData are not automatically erased.
+
+TESTING
+Close GarlicTransfer before replacing resources/app.asar from the Resources ZIP.
+The update contains only app.asar. Other installed resources stay in place.
+Function notes use short labels, such as Function = Forget Pairing.
+
+PREVIOUS SAVE LIST CHANGE
 GarlicTransfer - PS5 to PC Save List Fix (v0.4.21)
 Source: earthonion/GarlicTransfer main dad7aa1d01efaa408ffa85910e44985a1c5a0b11
 

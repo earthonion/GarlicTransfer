@@ -3,17 +3,22 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 const { normalizeFirmware, formatFirmware, firmwareEligible, canonicalIPv4, create } = require('../electron/console_locator.js');
 
-// Function Locator Fixture
-function fixture(t, isBusy = () => false) {
+// Function = Locator Fixture
+function fixture(t, isBusy = () => false, options = {}) {
   const dom = new JSDOM('<table><tbody id="consoleLocatorRows"></tbody></table>');
   t.after(() => dom.window.close());
-  const document = dom.window.document, tbody = document.getElementById('consoleLocatorRows'), calls = [];
-  const locator = create(document, tbody, { onSelect: (role, console) => calls.push([role, console]), isBusy });
+  const document = dom.window.document, tbody = document.getElementById('consoleLocatorRows'), calls = [], pairs = [], forgotten = [];
+  const locator = create(document, tbody, { onSelect: (role, console) => calls.push([role, console]),
+    onPair: console => pairs.push(console), onForget: console => forgotten.push(console), isBusy, ...options });
   const pick = (role, host) => tbody.querySelector(`input[data-role="${role}"][value="${host}"]`);
   const choose = (role, host) => { const input = pick(role, host); input.checked = true; input.dispatchEvent(new dom.window.Event('change', { bubbles: true })); };
-  return { dom, document, tbody, locator, calls, pick, choose };
+  const pair = host => tbody.querySelector(`button[data-action="pair-console"][data-host="${host}"]`);
+  const menu = () => document.getElementById('consolePairingMenu');
+  const context = (host, properties = {}) => pair(host).dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 50, clientY: 60, ...properties }));
+  return { dom, document, tbody, locator, calls, pairs, forgotten, pick, choose, pair, menu, context };
 }
 const ps5 = (host, firmware = '13600000', name = 'PS5') => ({ host, firmware, name, type: 'PS5', hostId: `id-${host}` });
+const pairedConsole = (host = '192.0.2.10', pairing = 'unpaired') => ({ ...ps5(host), hostId: 'AABBCCDDEE01', pairing });
 
 test('firmware values normalize into integer tuples and format canonically', () => {
   for (const value of ['13.60', ' 13.60 ', '13600000', '13600007', 13600000, [13, 60]]) {
@@ -187,9 +192,9 @@ test('reset renders the empty state and clears remembered role choices', t => {
 test('pairing statuses use safe labels and refresh without replacing focused role controls', t => {
   const f = fixture(t);
   const statuses = [
-    ['checking', 'Checking…'], ['paired', 'Paired'], ['previous', 'Pair again'],
-    ['unpaired', 'Not paired'], ['unknown', 'Unknown'], [undefined, 'Unknown'],
-    ['<img src=x>', 'Unknown'], ['constructor', 'Unknown'], [null, 'Unknown'],
+    ['checking', 'Checking…'], ['paired', 'Paired'], ['previous', 'Re-Pair'],
+    ['unpaired', 'Pair'], ['unknown', 'Pair'], [undefined, 'Pair'],
+    ['<img src=x>', 'Pair'], ['constructor', 'Pair'], [null, 'Pair'],
   ];
   const consoles = statuses.map(([pairing], index) => ({ ...ps5(`192.168.0.${index + 1}`), pairing }));
   f.locator.render(consoles, { jbHost: consoles[0].host, targetHost: consoles[1].host });
@@ -207,7 +212,7 @@ test('pairing statuses use safe labels and refresh without replacing focused rol
   assert.equal(f.pick('ofw', consoles[1].host), input);
   assert.equal(input.closest('tr'), row);
   assert.equal(f.document.activeElement, input);
-  assert.equal(row.cells[5].textContent, 'Pair again');
+  assert.equal(row.cells[5].textContent, 'Re-Pair');
   assert.equal(row.cells[5].className, 'console-locator-pairing previous');
   assert.equal(input.checked, true);
   assert.equal(f.pick('jb', consoles[0].host).checked, true);
@@ -277,7 +282,236 @@ test('pairing-only updates change one status cell without touching rows, roles o
   assert.equal(f.calls[0][1].pairing, 'paired');
   assert.equal(f.calls[0][1].firmware, second.firmware);
   assert.equal(f.locator.updatePairing(second.host, '<img src=x>'), true);
-  assert.equal(cell.textContent, 'Unknown'); assert.equal(cell.dataset.pairing, 'unknown');
+  assert.equal(cell.textContent, 'Pair'); assert.equal(cell.dataset.pairing, 'unknown');
   assert.equal(cell.querySelector('img'), null);
   observer.disconnect();
+});
+
+test('pairing buttons show the three actions and their explanations', t => {
+  const f = fixture(t);
+  const descriptions = [
+    ['unpaired', 'Pair', 'Pair your PS5 once to enable save transfers without a jailbroken console on the same network.'],
+    ['paired', 'Paired', 'This PS5 has been paired and saved.'],
+    ['previous', 'Re-Pair', 'PlayStation has updated OFW and needs to be paired again.'],
+  ];
+  for (const [state, label, hint] of descriptions) {
+    const console = pairedConsole('192.0.2.10', state);
+    f.locator.render([console]);
+    const button = f.pair(console.host);
+    assert.equal(button.type, 'button');
+    assert.equal(button.textContent, label);
+    assert.equal(button.title, hint);
+    assert.equal(button.getAttribute('aria-label'), `${label}: ${hint}`);
+    assert.equal(button.disabled, false);
+    assert.equal(button.hasAttribute('aria-haspopup'), state !== 'unpaired');
+    button.focus(); assert.equal(f.document.activeElement, button);
+    assert.equal(button.parentElement.dataset.pairing, state);
+  }
+});
+
+test('Pair and Re-Pair target the clicked console while Paired leaves its saved approval alone', t => {
+  const f = fixture(t), console = pairedConsole();
+  f.locator.render([console]);
+  f.pair(console.host).click();
+  assert.equal(f.pairs.length, 1);
+  assert.deepEqual(f.pairs[0], { ...console, profileId: console.hostId });
+  assert.deepEqual(f.calls, []);
+  f.locator.updatePairing(console.host, 'paired');
+  f.pair(console.host).click();
+  assert.equal(f.pairs.length, 1);
+  f.locator.updatePairing(console.host, 'previous');
+  f.pair(console.host).click();
+  assert.equal(f.pairs.length, 2);
+  assert.equal(f.pairs[1].pairing, 'previous');
+  assert.deepEqual(f.forgotten, []);
+});
+
+test('pairing is disabled while checking or when identity, device or pairing support is missing', t => {
+  const f = fixture(t), base = pairedConsole();
+  for (const changed of [
+    { pairing: 'checking' }, { pairing: 'unknown' }, { pairing: '<img src=x>' },
+    { hostId: '' }, { hostId: 'TARGET' }, { hostId: 'AABBCCDDEE0122' },
+    { firmware: '' }, { firmware: '13.60' }, { firmware: 13600000 }, { firmware: '13600000\n' },
+    { firmware: '13600000\r\n' }, { firmware: 'invalid' }, { type: 'PS4' },
+  ]) {
+    f.locator.render([{ ...base, ...changed }]);
+    const button = f.pair(base.host);
+    assert.equal(button.disabled, true, JSON.stringify(changed));
+    assert.ok(button.title);
+    button.dispatchEvent(new f.dom.window.MouseEvent('click', { bubbles: true }));
+    f.context(base.host);
+    assert.equal(f.menu().hidden, true);
+  }
+  assert.deepEqual(f.pairs, []); assert.deepEqual(f.forgotten, []);
+  const unsupported = fixture(t, () => false, { pairingAvailable: false });
+  unsupported.locator.render([{ ...base, pairing: 'paired' }]);
+  assert.equal(unsupported.pair(base.host).disabled, true);
+  assert.match(unsupported.pair(base.host).title, /unavailable/);
+  unsupported.context(base.host); assert.equal(unsupported.menu().hidden, true);
+});
+
+test('right-click Forget uses the pairing button without selecting a role', t => {
+  const f = fixture(t), console = pairedConsole('192.0.2.10', 'paired');
+  f.locator.render([console]);
+  const button = f.pair(console.host);
+  assert.equal(f.context(console.host), false);
+  assert.equal(f.menu().hidden, false);
+  assert.equal(f.menu().getAttribute('role'), 'menu');
+  assert.equal(button.getAttribute('aria-expanded'), 'true');
+  const action = f.menu().querySelector('[role="menuitem"]');
+  assert.equal(action.textContent, 'Forget'); assert.equal(f.document.activeElement, action);
+  action.click();
+  assert.equal(f.menu().hidden, true);
+  assert.equal(button.getAttribute('aria-expanded'), 'false');
+  assert.equal(f.document.activeElement, button);
+  assert.deepEqual(f.forgotten, [{ ...console, profileId: console.hostId }]);
+  assert.deepEqual(f.pairs, []); assert.deepEqual(f.calls, []);
+  f.locator.updatePairing(console.host, 'unpaired');
+  assert.equal(f.pair(console.host).textContent, 'Pair');
+  f.context(console.host); assert.equal(f.menu().hidden, true);
+});
+
+test('pairing context menus work by keyboard and return focus when dismissed', t => {
+  const f = fixture(t), console = pairedConsole('192.0.2.10', 'previous');
+  f.locator.render([console]); const button = f.pair(console.host);
+  for (const properties of [{ key: 'ContextMenu' }, { key: 'F10', shiftKey: true }]) {
+    button.focus();
+    const open = new f.dom.window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...properties });
+    assert.equal(button.dispatchEvent(open), false);
+    assert.equal(f.menu().hidden, false);
+    const action = f.menu().querySelector('button');
+    for (const key of ['ArrowUp', 'ArrowDown', 'Home', 'End']) {
+      const navigate = new f.dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      assert.equal(action.dispatchEvent(navigate), false);
+      assert.equal(f.document.activeElement, action);
+    }
+    action.dispatchEvent(new f.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.equal(f.menu().hidden, true); assert.equal(f.document.activeElement, button);
+  }
+  assert.deepEqual(f.forgotten, []);
+});
+
+test('outside clicks and Tab dismiss pairing menus without forgetting a console', t => {
+  const f = fixture(t), console = pairedConsole('192.0.2.10', 'paired');
+  f.locator.render([console]);
+  f.context(console.host);
+  f.document.body.dispatchEvent(new f.dom.window.MouseEvent('click', { bubbles: true }));
+  assert.equal(f.menu().hidden, true);
+  f.context(console.host);
+  f.menu().querySelector('button').dispatchEvent(new f.dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+  assert.equal(f.menu().hidden, true);
+  assert.equal(f.document.activeElement, f.pair(console.host));
+  assert.deepEqual(f.forgotten, []);
+});
+
+test('busy changes block synthetic pairing and stale Forget actions', t => {
+  let externalBusy = false;
+  const f = fixture(t, () => externalBusy), console = pairedConsole('192.0.2.10', 'paired');
+  f.locator.render([console]); f.context(console.host);
+  const action = f.menu().querySelector('button');
+  externalBusy = true; action.click();
+  assert.deepEqual(f.forgotten, []); assert.equal(f.menu().hidden, true);
+  externalBusy = false; f.context(console.host); f.locator.setBusy(true);
+  assert.equal(f.menu().hidden, true);
+  assert.equal(f.pair(console.host).disabled, true);
+  action.click(); f.context(console.host);
+  f.locator.updatePairing(console.host, 'unpaired');
+  f.pair(console.host).dispatchEvent(new f.dom.window.MouseEvent('click', { bubbles: true }));
+  assert.deepEqual(f.pairs, []); assert.deepEqual(f.forgotten, []);
+  f.locator.setBusy(false); f.pair(console.host).click(); assert.equal(f.pairs.length, 1);
+});
+
+test('an IP identity or firmware change invalidates an open Forget menu', t => {
+  const f = fixture(t), original = pairedConsole('192.0.2.10', 'paired');
+  for (const changed of [{ hostId: 'AABBCCDDEE02' }, { firmware: '14230000', pairing: 'previous' }]) {
+    f.locator.render([original]); f.context(original.host);
+    const action = f.menu().querySelector('button');
+    f.locator.render([{ ...original, ...changed }]);
+    assert.equal(f.menu().hidden, true);
+    action.click(); assert.deepEqual(f.forgotten, []);
+  }
+  f.locator.render([original]); f.context(original.host); f.locator.render([]);
+  f.menu().querySelector('button').click();
+  assert.equal(f.menu().hidden, true); assert.deepEqual(f.forgotten, []);
+});
+
+test('a pairing refresh cannot let an old menu forget an approval that is no longer present', t => {
+  const f = fixture(t), console = pairedConsole('192.0.2.10', 'paired');
+  f.locator.render([console]); f.context(console.host);
+  f.locator.updatePairing(console.host, 'checking');
+  assert.equal(f.menu().hidden, true);
+  f.menu().querySelector('button').click(); assert.deepEqual(f.forgotten, []);
+  f.locator.updatePairing(console.host, 'previous'); f.context(console.host);
+  f.menu().querySelector('button').click();
+  assert.equal(f.forgotten.length, 1); assert.equal(f.forgotten[0].pairing, 'previous');
+});
+
+test('the same console can only have one role, while separate consoles keep independent roles', t => {
+  const f = fixture(t), first = ps5('192.0.2.10'), second = ps5('192.0.2.11');
+  f.locator.render([first, second]);
+  f.choose('jb', first.host); f.choose('ofw', first.host);
+  assert.equal(f.pick('jb', first.host).checked, false); assert.equal(f.pick('ofw', first.host).checked, true);
+  f.choose('jb', first.host);
+  assert.equal(f.pick('jb', first.host).checked, true); assert.equal(f.pick('ofw', first.host).checked, false);
+  f.choose('ofw', second.host);
+  assert.equal(f.pick('jb', first.host).checked, true); assert.equal(f.pick('ofw', second.host).checked, true);
+  assert.equal(f.calls.length, 4);
+  f.locator.render([first, second], { jbHost: first.host, targetHost: first.host });
+  assert.equal(f.pick('jb', first.host).checked, false); assert.equal(f.pick('ofw', first.host).checked, true);
+  assert.equal(f.calls.length, 4, 'Render must not change the renderer configuration through a callback');
+});
+
+test('different addresses for one valid console identity cannot occupy both roles', t => {
+  const f = fixture(t), first = pairedConsole(), second = { ...pairedConsole('192.0.2.11'), firmware: 'unknown', hostId: 'aabbccddee01' };
+  f.locator.render([first, second]);
+  f.choose('jb', first.host); f.choose('ofw', second.host);
+  assert.equal(f.pick('jb', first.host).checked, false);
+  assert.equal(f.pick('ofw', second.host).checked, true);
+  f.choose('jb', first.host);
+  assert.equal(f.pick('ofw', second.host).checked, false);
+  f.locator.render([first, second], { jbHost: first.host, targetHost: second.host });
+  assert.equal(f.pick('jb', first.host).checked, false);
+  assert.equal(f.pick('ofw', second.host).checked, true);
+});
+
+test('a discovery render checks the busy state once for all visible consoles', t => {
+  let checks = 0;
+  const f = fixture(t, () => { checks++; return false; });
+  const consoles = Array.from({ length: 12 }, (_, index) => pairedConsole(`192.0.2.${index + 1}`));
+  f.locator.render(consoles);
+  assert.equal(checks, 1);
+  for (const console of consoles) assert.equal(f.pair(console.host).disabled, false);
+  f.pair(consoles[0].host).click();
+  assert.equal(checks, 2, 'A user action must check the current lock again');
+});
+
+test('the busy update after rendering leaves unchanged rows alone and tracks external locks', t => {
+  let externalBusy = false;
+  const f = fixture(t, () => externalBusy);
+  const consoles = [pairedConsole(), pairedConsole('192.0.2.11', 'previous')];
+  f.locator.render(consoles);
+  const observer = new f.dom.window.MutationObserver(() => {});
+  t.after(() => observer.disconnect());
+  observer.observe(f.tbody, { attributes: true, childList: true, subtree: true });
+
+  f.locator.setBusy(false);
+  assert.equal(observer.takeRecords().length, 0);
+  externalBusy = true;
+  f.pair(consoles[0].host).click();
+  assert.deepEqual(f.pairs, []);
+  f.locator.setBusy(false);
+  for (const console of consoles) assert.equal(f.pair(console.host).disabled, true);
+  assert.ok(observer.takeRecords().length > 0);
+  f.locator.setBusy(true);
+  assert.equal(observer.takeRecords().length, 0);
+
+  externalBusy = false;
+  f.locator.setBusy(false);
+  for (const console of consoles) assert.equal(f.pair(console.host).disabled, false);
+  assert.ok(observer.takeRecords().length > 0);
+  externalBusy = true;
+  f.locator.updatePairing(consoles[0].host, 'previous');
+  externalBusy = false;
+  f.locator.setBusy(false);
+  for (const console of consoles) assert.equal(f.pair(console.host).disabled, false);
 });

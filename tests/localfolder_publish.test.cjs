@@ -7,6 +7,7 @@ const http = require('node:http');
 const { EventEmitter } = require('node:events');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
+const { SaveTemps } = require('../electron/save_temps.cjs');
 const { LocalPcStore } = require('../electron/local_pc.cjs');
 const { LocalFolderStore } = require('../electron/local_folder.cjs');
 const { inspectInputs } = require('../electron/save_platform.cjs');
@@ -79,6 +80,7 @@ async function until(check) {
 // Function = Publish Fixture
 async function fixture(t, saves, { sourceName = saves[0].name, sourceZip = false, missingResultKey = false, pauseEncrypt = 0 } = {}) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'garlic-localfolder-publish-')));
+  const temporaryRoot = path.join(root, 'system-temp');
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const storageRoot = path.join(root, 'Saves');
   await fs.mkdir(storageRoot);
@@ -154,7 +156,7 @@ async function fixture(t, saves, { sourceName = saves[0].name, sourceZip = false
   });
   const handlers = new Map();
   registerSaveEditor({ ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
-    app: { getPath: () => root }, dialog: {}, shell: {}, python, resourceRoot: project, workDir: project,
+    app: { getPath: name => name === 'temp' ? temporaryRoot : path.join(root, 'userdata') }, dialog: {}, shell: {}, python, resourceRoot: project, workDir: project,
     pcStore, localFolder, titleName: value => value,
     requireLocalFolderAvailable: () => { if (state.blocked) throw new Error('Transfer active.'); },
     ensureLocalWorker: async () => { localCalls.push('ensure'); if (state.localError) throw new Error(state.localError); },
@@ -170,7 +172,7 @@ async function fixture(t, saves, { sourceName = saves[0].name, sourceZip = false
     serverUrl: `http://127.0.0.1:${server.address().port}`, workerKey: 'test-key', pollIntervalMs: 1, timeoutMs: 10000 };
   const call = (name, value) => handlers.get(`save-editor:${name}`)({ sender }, value);
   const callAs = (otherSender, name, value) => handlers.get(`save-editor:${name}`)({ sender: otherSender }, value);
-  return { root, storageRoot, mixedRoot, selected, original, pcStore, records, produced, localCalls,
+  return { root, temp: SaveTemps.system(temporaryRoot).root, storageRoot, mixedRoot, selected, original, pcStore, records, produced, localCalls,
     options, call, callAs, state, publish: extra => call('publish-localfolder', { ...options, ...extra }) };
 }
 
@@ -192,7 +194,7 @@ for (const name of ['BedrockCache', 'sdimg_BedrockCache']) {
     assert.deepEqual(inventory.entries.map(entry => [entry.title, entry.owner, entry.files.map(file => file.file)]),
       [['CUSA12345', TARGET, [name]]]);
     assert.equal(hasActiveSaveJob(), false);
-    assert.deepEqual(await fs.readdir(path.join(f.root, 'save-editor')), []);
+    assert.deepEqual(await fs.readdir(f.temp), []);
   });
 }
 
@@ -209,7 +211,7 @@ test('an unnamed LocalFolder ZIP derives each real game from SFO and publishes m
     assert.deepEqual(await fs.readFile(path.join(folder, `${save.name.replace(/^sdimg_/i, '')}.bin`)), companion());
   }
   assert.deepEqual(await fs.readFile(f.selected), f.original);
-  assert.deepEqual(await fs.readdir(path.join(f.root, 'save-editor')), []);
+  assert.deepEqual(await fs.readdir(f.temp), []);
 });
 
 test('a multi-CUSA ZIP can be decrypted, edited and saved as canonical PS4 pairs without PS5 metadata', async t => {
@@ -237,7 +239,7 @@ test('a multi-CUSA ZIP can be decrypted, edited and saved as canonical PS4 pairs
     }
     assert.deepEqual(await fs.readFile(f.selected), f.original);
   } finally { await f.call('release-temporary', decrypted.temporaryId); }
-  assert.deepEqual(await fs.readdir(path.join(f.root, 'save-editor')), []);
+  assert.deepEqual(await fs.readdir(f.temp), []);
   assert.equal(hasActiveSaveJob(), false);
 });
 
@@ -310,7 +312,7 @@ test('a malformed PS4 worker result publishes neither the image nor its companio
   await assert.rejects(f.publish(), /one save image and its matching \.bin/);
   assert.deepEqual((await fs.readdir(f.storageRoot)).sort(), ['LocalFolder']);
   assert.deepEqual(await fs.readFile(f.selected), f.original);
-  assert.deepEqual(await fs.readdir(path.join(f.root, 'save-editor')), []);
+  assert.deepEqual(await fs.readdir(f.temp), []);
   assert.equal(hasActiveSaveJob(), false);
 });
 
@@ -326,7 +328,7 @@ test('failure committing the PS4 companion rolls back the main image and newly c
   assert.deepEqual((await fs.readdir(f.storageRoot)).sort(), ['LocalFolder']);
   assert.deepEqual(await fs.readFile(f.selected), f.original);
   assert.deepEqual(await fs.readFile(path.join(f.mixedRoot, 'SAVE.bin')), companion());
-  assert.deepEqual(await fs.readdir(path.join(f.root, 'save-editor')), []);
+  assert.deepEqual(await fs.readdir(f.temp), []);
   assert.equal(hasActiveSaveJob(), false);
 });
 
@@ -343,6 +345,6 @@ test('canceling a multi-save publish after one completed encryption leaves no ac
   await rejected;
   assert.deepEqual((await fs.readdir(f.storageRoot)).sort(), ['LocalFolder']);
   assert.deepEqual(await fs.readFile(f.selected), f.original);
-  assert.deepEqual(await fs.readdir(path.join(f.root, 'save-editor')), []);
+  assert.deepEqual(await fs.readdir(f.temp), []);
   assert.equal(hasActiveSaveJob(), false);
 });

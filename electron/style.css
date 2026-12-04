@@ -353,6 +353,9 @@ button:disabled { opacity: .4; cursor: default; }
 .console-locator-pairing { white-space: nowrap; }
 .console-locator-pairing[data-pairing="paired"] { color: inherit; box-shadow: inset 3px 0 var(--success); }
 .console-locator-pairing[data-pairing="previous"] { color: inherit; box-shadow: inset 3px 0 var(--gold); }
+.console-pair-button { min-width: 76px; padding: 6px 10px; font-size: 12px; }
+.console-locator-pairing[data-pairing="paired"] .console-pair-button { border-color: var(--success); }
+.console-locator-pairing[data-pairing="previous"] .console-pair-button { border-color: var(--gold); }
 .console-locator-current { margin-top: 14px; }
 .console-target-group { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
 .console-target-group > label { flex: 1 1 180px; max-width: 340px; }
@@ -380,23 +383,12 @@ button:disabled { opacity: .4; cursor: default; }
   margin-top: 10px;
 }
 .manual-group label { flex: 1; }
-.pair-group {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  flex-wrap: wrap;
-}
-.pairing-hint { font-size: 12px; color: var(--text-3); }
-#pairingState.paired { color: inherit; font-weight: 700; border-left: 3px solid var(--success); padding-left: 8px; }
 .pairing-preference {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 16px 24px;
-  margin-top: 22px;
-  padding-top: 18px;
-  border-top: 1px solid var(--border);
 }
 .pairing-preference-copy { flex: 1 1 240px; min-width: 0; }
 #rememberPairingLabel { display: block; color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; }
@@ -777,6 +769,8 @@ body[data-layout="cmp"] .classic-library-tree.cmp-tree { display: none; }
 .save-context-menu { position: fixed; z-index: 4000; min-width: 200px; padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-card); box-shadow: 0 14px 34px rgba(0,0,0,.5); }
 .save-context-menu button { display: block; width: 100%; padding: 9px 12px; border: 0; border-radius: 5px; background: transparent; color: var(--text); text-align: left; font: inherit; font-size: 13px; cursor: pointer; }
 .save-context-menu button:hover, .save-context-menu button:focus-visible { background: rgba(45,125,210,.18); outline: 1px solid var(--primary); }
-.privacy-sidebar { margin: .45rem 0 .2rem; padding: .35rem .2rem; }
+.privacy-sidebar { margin: 0 0 10px; padding: 0; }
 .privacy-sidebar .checkbox { margin: 0; gap: .45rem; font-size: .85rem; }
 .privacy-sidebar .hint { margin: .3rem 0 0; font-size: .7rem; line-height: 1.35; overflow-wrap: anywhere; }
+.privacy-sidebar .privacy-status { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.privacy-sidebar .privacy-status[data-state="error"] { position: static; width: auto; height: auto; margin: .3rem 0 0; overflow: visible; clip-path: none; white-space: normal; color: var(--gold); }

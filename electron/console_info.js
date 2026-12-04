@@ -41,6 +41,30 @@
     return parts.every(part => part <= 255) ? parts.join('.') : '';
   }
 
+  // Function = Console ID
+  function validConsoleId(value) {
+    return typeof value === 'string' && value.length === 12 && !/[^0-9a-f]/i.test(value);
+  }
+
+  // Function = Pairing Firmware
+  function validPairingFirmware(value) {
+    return typeof value === 'string' && value.length === 8 && !/[^0-9a-f]/i.test(value);
+  }
+
+  // Function = Pairing Identity
+  function hasPairingIdentity(hostId, firmware) {
+    return validConsoleId(hostId) && validPairingFirmware(firmware);
+  }
+
+  // Function = Same Console
+  function sameConsole(left, right) {
+    if (!left || !right) return false;
+    const host = canonicalIPv4(left.host);
+    return Boolean(host && host === canonicalIPv4(right.host)
+      || validConsoleId(left.hostId) && validConsoleId(right.hostId)
+        && left.hostId.toUpperCase() === right.hostId.toUpperCase());
+  }
+
   // Function Firmware Setting
   function normalizeFirmwareLimit(value) {
     if (typeof value !== 'string' || !/^\d+\.\d{2}$/.test(value.trim())) return '';
@@ -71,5 +95,6 @@
     return [...found.values()];
   }
 
-  return { DEFAULT_JB_FIRMWARE, normalizeFirmware, formatFirmware, firmwareEligible, canonicalIPv4, normalizeFirmwareLimit, normalizeConsole, normalizeConsoles };
+  return { DEFAULT_JB_FIRMWARE, normalizeFirmware, formatFirmware, firmwareEligible, canonicalIPv4, normalizeFirmwareLimit, normalizeConsole, normalizeConsoles,
+    validConsoleId, validPairingFirmware, hasPairingIdentity, sameConsole };
 });

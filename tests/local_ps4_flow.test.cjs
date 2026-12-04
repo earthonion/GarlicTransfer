@@ -8,6 +8,7 @@ const net = require('node:net');
 const Module = require('node:module');
 const { execFileSync } = require('node:child_process');
 const { makeSfo } = require('./fixtures/sfo.cjs');
+const { SaveTemps } = require('../electron/save_temps.cjs');
 const { LocalPcStore } = require('../electron/local_pc.cjs');
 const { LocalFolderStore } = require('../electron/local_folder.cjs');
 const { inspectInputs } = require('../electron/save_platform.cjs');
@@ -130,8 +131,9 @@ function editor(port) {
 // Function = Local Fixture
 async function fixture(t, main, zipped) {
   const root = await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(), 'garlic-local-ps4-flow-')));
-  let service;
-  t.after(async () => { await service?.close(); await fsp.rm(root, { recursive: true, force: true }); });
+  const temporaryRoot = path.join(root, 'system-temp');
+  let service, api;
+  t.after(async () => { await api?.stopSaveJobs(); await service?.close(); await fsp.rm(root, { recursive: true, force: true }); });
   service = await worker(root, main);
   const library = path.join(root, 'library'), saves = path.join(library, 'Saves');
   await fsp.mkdir(saves, { recursive: true });
@@ -145,9 +147,10 @@ async function fixture(t, main, zipped) {
   const before = await fsp.readFile(path.join(folder, filename));
   const pcStore = new LocalPcStore({ canonicalAccountsOnly: true, persistState: false, backupRoot: path.join(root, 'canonical-backups') });
   await pcStore.setRoot(saves, { inventory: false });
-  const handlers = new Map(), api = editor(service.port), sender = { isDestroyed: () => false, send() {} };
+  const handlers = new Map(), sender = { isDestroyed: () => false, send() {} };
+  api = editor(service.port);
   let helperStarts = 0;
-  api.registerSaveEditor({ ipcMain: { handle: (name, handler) => handlers.set(name, handler) }, app: { getPath: () => path.join(root, 'userdata') },
+  api.registerSaveEditor({ ipcMain: { handle: (name, handler) => handlers.set(name, handler) }, app: { getPath: name => name === 'temp' ? temporaryRoot : path.join(root, 'userdata') },
     dialog: {}, shell: {}, python, resourceRoot: repository, workDir: repository, pcStore, localFolder,
     ensureLocalWorker: async host => { assert.equal(host, '127.0.0.1'); helperStarts++; },
     storageAccess: async (action, id, expectedRoot) => {
@@ -157,7 +160,7 @@ async function fixture(t, main, zipped) {
     },
   });
   const call = (name, options) => handlers.get(name)({ sender }, options);
-  return { root, library, saves, folder, filename, main, keyName, before, api, call, service,
+  return { root, temp: SaveTemps.system(temporaryRoot).root, library, saves, folder, filename, main, keyName, before, api, call, service,
     selection: { entryId: `LocalFolder/${filename}`, filename, storageRoot: saves },
     options: { useRemoteOracle: false, oracleHost: '127.0.0.1', serverUrl: 'http://127.0.0.1:1', workerKey: '', pollIntervalMs: 1 },
     helperStarts: () => helperStarts,
@@ -193,7 +196,7 @@ for (const [main, zipped] of [['SAVE', false], ['sdimg_SAVE', true]]) {
     assert.equal(f.helperStarts(), 4);
     assert.deepEqual(await fsp.readFile(path.join(f.folder, f.filename)), f.before);
     await f.call('save-editor:release-temporary', opened.temporaryId);
-    assert.deepEqual(await fsp.readdir(path.join(f.root, 'userdata/save-editor')), []);
+    assert.deepEqual(await fsp.readdir(f.temp), []);
     assert.deepEqual(f.service.failures, []);
     assert.equal(f.api.hasActiveSaveJob(), false);
   });
@@ -222,7 +225,7 @@ test('local PS4 batch encryption keeps each current owner and both output pairs'
     assert.deepEqual(files[`${title}/${name}.bin`], key());
     assert.equal(await fsp.readFile(path.join(workspace, name, 'payload.dat'), 'utf8'), `payload ${name}`);
   }
-  assert.deepEqual(await fsp.readdir(path.join(f.root, 'userdata/save-editor')), []);
+  assert.deepEqual(await fsp.readdir(f.temp), []);
   assert.equal(f.helperStarts(), 2);
   assert.deepEqual(f.service.failures, []);
   assert.equal(f.api.hasActiveSaveJob(), false);

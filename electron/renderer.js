@@ -13,7 +13,7 @@ for (const id of [
   'addExternalFolderBtn', 'externalUploadControls', 'addExternalSaveBtn', 'addExternalZipBtn', 'exportZipBtn', 'externalTitleId', 'userSelect', 'userSelectLabel', 'uploadSaveSelect', 'uploadSaveSelectLabel', 'confirmUploadBtn', 'sourcePort', 'dataPort', 'discoveryPort', 'uploadDisplayName',
   'localDownloadSession', 'localDownloadSessionStatus', 'localFinishDownloadBtn',
   'downloadBtn', 'downloadSelectedBtn', 'uploadBtn', 'finishBtn', 'cancelBtn', 'powerBtn', 'status', 'entries', 'appEntries', 'profileEntries', 'mediaEntries', 'otherEntries', 'log', 'saveSearch',
-  'consoleSelect', 'consoleLocatorRows', 'jbFirmwareLimit', 'transferConsoleHost', 'transferConsoleLabel', 'discoverBtn', 'manualHost', 'manualConnectBtn', 'pairBtn', 'pairingState', 'selectAllEntries', 'entryCount', 'powerModal',
+  'consoleSelect', 'consoleLocatorRows', 'jbFirmwareLimit', 'transferConsoleHost', 'transferConsoleLabel', 'discoverBtn', 'manualHost', 'manualConnectBtn', 'selectAllEntries', 'entryCount', 'powerModal',
   'pairingModal', 'pairingCancelBtn', 'uploadModal', 'uploadModalCloseBtn', 'authorizationModal', 'authorizationNowBtn', 'authorizationCancelBtn', 'authorizationDescription', 'authorizationFallback', 'authorizationUrl', 'authorizationCopyBtn', 'authorizationCode',
   'importModal', 'importWarning', 'confirmImportBtn', 'cancelImportBtn',
 ]) controls[id] = byId(id);
@@ -34,7 +34,9 @@ let pairingPreferencePending = false;
 let openingDownloadFolder = false;
 let consoleScanVersion = 0;
 let locatorPairingVersion = 0;
-let selectedPairingVersion = 0;
+let pairingActionPending = false;
+let pairingRefreshPending = false;
+let pairingActionVersion = 0;
 let settingsSaveVersion = 0;
 let workerModeVersion = 0;
 let workerModeQueue = Promise.resolve();
@@ -121,8 +123,8 @@ const skinAppearance = window.SkinAppearance.create(document, window.saveTransfe
   updateSelection(); updateCmpConnection();
   document.dispatchEvent(new Event('cmp-layout-changed'));
 });
-byId('cmpOracleHost').addEventListener('input', () => { selectedJbConsole = null; controls.oracleHost.value = byId('cmpOracleHost').value; renderConsoleLocator(); });
-controls.oracleHost.addEventListener('input', () => { selectedJbConsole = null; byId('cmpOracleHost').value = controls.oracleHost.value; renderConsoleLocator(); });
+byId('cmpOracleHost').addEventListener('input', () => setHelperHost(byId('cmpOracleHost').value, true));
+controls.oracleHost.addEventListener('input', () => setHelperHost(controls.oracleHost.value));
 byId('cmpWorker').addEventListener('change', () => { void saveWorkerMode(byId('cmpWorker').checked); });
 byId('cmpConnectionSettings').addEventListener('click', () => showPage('settings'));
 byId('cmpViewLog').addEventListener('click', () => byId('logDock').classList.toggle('expanded'));
@@ -240,11 +242,41 @@ function resetConsoleSession(console) {
   }
 }
 
-// Function = Selected Pairing
-function selectedLocatorConsole() {
-  const current = selectedConsoleInfo();
-  return locatedConsoles.find(console => console.host === current?.host
-    && consoleIdentity(console) === consoleIdentity(current) && String(console.firmware || '') === String(current.firmware || ''));
+// Function = Helper Console
+function helperConsole() {
+  const host = consoleInfo.canonicalIPv4(controls.oracleHost.value);
+  return locatedConsoles.find(console => console.host === host)
+    || (selectedJbConsole?.host === host ? selectedJbConsole : host ? { host } : null);
+}
+
+// Function = Clear Helper
+function clearHelperConsole() {
+  selectedJbConsole = null;
+  controls.oracleHost.value = '';
+  byId('cmpOracleHost').value = '';
+}
+
+// Function = Clear Target
+function clearTransferConsole() {
+  controls.consoleSelect.value = '';
+  targetIdentityChanged = false;
+  dataTransferArmedHost = null;
+  resetUploadUI();
+  applyConsoleProfile();
+}
+
+// Function = Helper Address
+function setHelperHost(host, mirrored = false) {
+  if (consoleSelectionLocked()) {
+    const previous = mirrored ? controls.oracleHost.value : byId('cmpOracleHost').value;
+    controls.oracleHost.value = previous; byId('cmpOracleHost').value = previous;
+    return;
+  }
+  selectedJbConsole = null;
+  controls.oracleHost.value = host;
+  byId('cmpOracleHost').value = host;
+  if (consoleInfo.sameConsole(helperConsole(), selectedConsoleInfo())) clearTransferConsole();
+  renderConsoleLocator();
 }
 
 // Function = Console Lock
@@ -254,7 +286,7 @@ function consoleSelectionLocked() {
 
 // Function = Transfer Lock
 function transferStartLocked() {
-  return accountClosing || networkChanging || downloadConfirmationPending;
+  return accountClosing || networkChanging || downloadConfirmationPending || pairingActionPending;
 }
 
 // Function = Console List
@@ -263,11 +295,11 @@ function renderConsoleLocator() {
   if (selectedJbConsole && limit
     && controls.oracleHost.value.trim() === selectedJbConsole.host
     && (selectedJbConsole.type !== 'PS5' || !consoleInfo.firmwareEligible(selectedJbConsole.firmware, limit))) {
-    selectedJbConsole = null;
-    controls.oracleHost.value = ''; byId('cmpOracleHost').value = '';
+    clearHelperConsole();
     consoleLocatorStatus(uiText('The selected JB helper no longer meets the maximum JB firmware. Choose another helper.'));
   }
   const target = selectedConsoleInfo();
+  if (consoleInfo.sameConsole(helperConsole(), target)) clearHelperConsole();
   const discoveredTarget = locatedConsoles.find(console => console.host === target?.host);
   const changedIdentity = discoveredTarget && consoleIdentity(discoveredTarget) !== consoleIdentity(target);
   consoleLocator?.render(locatedConsoles, {
@@ -280,6 +312,7 @@ function renderConsoleLocator() {
 
 // Function = Network Message
 function networkMessage(message) {
+  controls.networkStatus.removeAttribute('data-network-summary');
   controls.networkProfile.hidden = true;
   controls.networkProfile.textContent = '';
   controls.networkStatus.replaceChildren(document.createTextNode(message), controls.networkProfile);
@@ -322,6 +355,11 @@ function updateNetworkButtons() {
   refreshReturnedAdapter();
 }
 
+// Function = Standard Adapter Name
+function standardAdapterName(name) {
+  return /^(?:Wi-Fi|Ethernet)(?: [1-9]\d?)?$/i.test(name);
+}
+
 // Function = Network Display
 function displayNetworkStatus(adapter) {
   const profile = adapter.profile === 'DomainAuthenticated' ? uiText('Domain') : uiText(adapter.profile || 'Unknown');
@@ -338,8 +376,11 @@ function displayNetworkStatus(adapter) {
     ? uiText`Current network profile: ${profile}. Change to ${target}.` : profile);
   const channel = adapter.ipv6Enabled && adapter.ipv6BindingAvailable !== false && !adapter.ipv6SystemDisabled
     && adapter.linkLocalAddress ? uiText('Automatic: IPv6') : uiText('Automatic: IPv4');
-  controls.networkStatus.replaceChildren(document.createTextNode(`${adapter.interfaceAlias} · `),
-    controls.networkProfile, document.createTextNode(` · ${ipv6} · ${channel}`));
+  const alias = document.createElement('span');
+  alias.textContent = adapter.interfaceAlias;
+  alias.toggleAttribute('data-youtube-private', !standardAdapterName(adapter.interfaceAlias));
+  controls.networkStatus.replaceChildren(alias, ' · ', controls.networkProfile, ` · ${ipv6} · ${channel}`);
+  controls.networkStatus.setAttribute('data-network-summary', '');
   if (adapter.linkLocalAddress) controls.networkStatus.title = adapter.linkLocalAddress;
   controls.networkProperties.title = uiText`Open Windows Network Connections, then right-click ${adapter.interfaceAlias} and choose Properties.`;
 }
@@ -362,7 +403,9 @@ async function checkConsoleNetwork(profile = '') {
       const explanation = profile === 'Private'
         ? uiText('Private allows network discovery and sharing on this network.')
         : uiText('Public limits network discovery and sharing on this network.');
-      if (!await confirmAction(uiText`Change Windows network ${adapterBefore.interfaceAlias} from ${adapterBefore.profile} to ${profile}? ${explanation} Windows will ask for administrator approval.`)
+      const alias = window.YouTubeMode?.enabled && !standardAdapterName(adapterBefore.interfaceAlias)
+        ? uiText('Hidden in Privacy mode') : adapterBefore.interfaceAlias;
+      if (!await confirmAction(uiText`Change Windows network ${alias} from ${adapterBefore.profile} to ${profile}? ${explanation} Windows will ask for administrator approval.`)
         || request !== networkRequest || networkHost !== host || accountClosing) return;
     }
     networkAdapter = null;
@@ -477,6 +520,7 @@ function makeConsoleOption(console) {
 function selectTransferConsole(console) {
   if (consoleSelectionLocked()) return;
   if (console.type !== 'PS5') return;
+  if (consoleInfo.sameConsole(helperConsole(), console)) clearHelperConsole();
   const previous = controls.consoleSelect.selectedOptions[0];
   const previousConsole = selectedConsoleInfo();
   const changed = previous?.value !== console.host || consoleIdentity(previousConsole) !== consoleIdentity(console);
@@ -494,7 +538,7 @@ function selectTransferConsole(console) {
   controls.consoleSelect.value = console.host;
   targetIdentityChanged = false;
   if (changed) { dataTransferArmedHost = null; resetUploadUI(); applyConsoleProfile(); }
-  else { refreshPairingStatus(); updateSidebarConsole(); updateCmpConnection(); }
+  else { updateSidebarConsole(); updateCmpConnection(); }
 }
 
 // Function = Console Discovery
@@ -530,7 +574,7 @@ function showLocatedConsoles(consoles) {
   if (host && !seen.has(host) && selected) controls.consoleSelect.appendChild(selected);
   controls.consoleSelect.value = host;
   targetIdentityChanged = identityChanged || (targetIdentityChanged && !seen.has(host));
-  refreshPairingStatus(); updateSidebarConsole(); updateCmpConnection();
+  updateSidebarConsole(); updateCmpConnection();
   void refreshLocatorPairing();
   return [identityChanged ? 'The selected IP now reports a different console. Choose its OFW option to switch profiles.' : '',
     jbHost && !controls.oracleHost.value.trim() ? 'The JB helper no longer meets the maximum firmware; choose another helper.' : '']
@@ -539,6 +583,8 @@ function showLocatedConsoles(consoles) {
 
 // Function = Locator Pairing
 async function refreshLocatorPairing() {
+  if (pairingActionPending) { pairingRefreshPending = true; return; }
+  pairingRefreshPending = false;
   const version = ++locatorPairingVersion;
   const snapshot = locatedConsoles;
   const eligible = snapshot.filter(console => console.type === 'PS5' && console.hostId && console.firmware && window.saveTransfer.pairingAvailable);
@@ -548,7 +594,6 @@ async function refreshLocatorPairing() {
     console.pairing = eligibleSet.has(console) ? 'checking' : 'unknown';
     consoleLocator?.updatePairing(console.host, console.pairing);
   }
-  if (selectedLocatorConsole()) refreshPairingStatus();
   let results;
   try {
     if (typeof window.saveTransfer.pairingInfos === 'function') results = identities.length ? await window.saveTransfer.pairingInfos(identities) : [];
@@ -566,16 +611,19 @@ async function refreshLocatorPairing() {
     console.pairing = ['paired', 'previous', 'unpaired', 'unknown'].includes(state) ? state : 'unknown';
     consoleLocator?.updatePairing(console.host, console.pairing);
   }
-  if (selectedLocatorConsole()) refreshPairingStatus();
 }
 
 // Function = Console Roles
 consoleLocator = controls.consoleLocatorRows && window.ConsoleLocator?.create(document, controls.consoleLocatorRows, {
   isBusy: consoleSelectionLocked,
+  pairingAvailable: Boolean(window.saveTransfer.pairingAvailable),
+  onPair: console => { void pairLocatedConsole(console); },
+  onForget: console => { void forgetLocatedConsole(console); },
   onSelect: (role, console) => {
     if (consoleSelectionLocked() || discoveryPending || manualConnectionPending) return;
     if (role === 'jb') {
       if (!consoleInfo.firmwareEligible(console.firmware, options().jbFirmwareLimit)) return;
+      if (consoleInfo.sameConsole(console, selectedConsoleInfo())) clearTransferConsole();
       selectedJbConsole = console;
       controls.oracleHost.value = console.host;
       byId('cmpOracleHost').value = console.host;
@@ -609,6 +657,7 @@ function updateSidebarConsole() {
 }
 
 function applyConsoleProfile() {
+  if (consoleInfo.sameConsole(helperConsole(), selectedConsoleInfo())) clearHelperConsole();
   const root = profileRoot || 'dt_downloads';
   const selected = controls.consoleSelect.selectedOptions[0];
   const identity = selected?.dataset.profileId || selected?.dataset.hostId || selected?.value || 'default';
@@ -618,47 +667,8 @@ function applyConsoleProfile() {
     ? folderPaths.consoleProfilePath(root, selected.dataset.hostId) : profilePath(root, profile);
   controls.assets.value = controls.output.value;
   controls.metadata.value = '';
-  refreshPairingStatus();
   updateSidebarConsole();
   updateCmpConnection();
-}
-
-async function refreshPairingStatus() {
-  const version = ++selectedPairingVersion;
-  const selected = controls.consoleSelect.selectedOptions[0];
-  const identity = { hostId: selected?.dataset.hostId || '', systemVersion: selected?.dataset.firmware || '' };
-  const supported = window.saveTransfer.pairingAvailable && Boolean(selected?.value);
-  controls.pairingState.classList.remove('paired');
-  controls.pairBtn.disabled = consoleSelectionLocked() || !supported || targetIdentityChanged;
-  if (targetIdentityChanged) {
-    controls.pairingState.textContent = uiText('Choose the OFW console again to confirm its identity.');
-    return;
-  }
-  controls.pairingState.textContent = supported
-    ? uiText('Checking whether this PS5 has been paired…')
-    : uiText('Discover a PS5 to check pairing.');
-  if (!supported) return;
-  const row = selectedLocatorConsole();
-  if (row) { showPairingState(row.pairing); return; }
-  try {
-    const paired = await window.saveTransfer.pairingStatus(identity);
-    if (version !== selectedPairingVersion || targetIdentityChanged || controls.consoleSelect.selectedOptions[0] !== selected) return;
-    showPairingState(paired ? 'paired' : 'unpaired');
-  } catch (error) {
-    if (version === selectedPairingVersion && !targetIdentityChanged && controls.consoleSelect.selectedOptions[0] === selected) {
-      controls.pairingState.textContent = uiText`Could not check pairing: ${error.message}`;
-    }
-  }
-}
-
-// Function = Pairing State
-function showPairingState(state) {
-  controls.pairingState.classList.toggle('paired', state === 'paired');
-  controls.pairingState.textContent = state === 'paired' ? uiText('Paired!')
-    : state === 'previous' ? uiText('Paired on another firmware. Pair this PS5 again.')
-    : state === 'unpaired' ? uiText('Not paired yet. Pair this PS5 to continue.')
-    : state === 'checking' ? uiText('Checking whether this PS5 has been paired…')
-    : uiText('Pairing status unavailable. You can pair this PS5 to continue.');
 }
 
 function saveEntriesMatchingSearch() {
@@ -725,7 +735,6 @@ function busy(value, { keepDialogs = false } = {}) {
   controls.userSelect.disabled = disabled;
   controls.uploadSaveSelect.disabled = disabled;
   controls.powerBtn.disabled = accountClosing;
-  controls.pairBtn.disabled = !window.saveTransfer.pairingAvailable || !controls.consoleSelect.value || disabled || browseSessionActive || targetIdentityChanged;
   controls.cancelBtn.disabled = !value;
   controls.consoleSelect.disabled = disabled || browseSessionActive;
   controls.discoverBtn.disabled = disabled || browseSessionActive || discoveryPending;
@@ -839,7 +848,9 @@ function hidePowerModal() {
 }
 
 function showPairingModal() {
-  if (!controls.pairingModal.open) controls.pairingModal.showModal();
+  if (controls.pairingModal.open) return;
+  controls.pairingCancelBtn.disabled = false;
+  controls.pairingModal.showModal();
 }
 
 function hidePairingModal() {
@@ -1575,7 +1586,7 @@ controls.authorizeDeviceBtn.addEventListener('click', async () => {
 
 function canReloadLanguage() {
   return !accountClosing && !activeTransfer && !browseSessionActive && !finishConfirmationPending
-    && !deviceAuthorizationPending && !proxyTestPending && !discoveryPending && !manualConnectionPending && !firewallPending && !networkChanging && !pairingPreferencePending && !decryptedWorkspace
+    && !deviceAuthorizationPending && !proxyTestPending && !discoveryPending && !manualConnectionPending && !firewallPending && !networkChanging && !pairingPreferencePending && !pairingActionPending && !decryptedWorkspace
     && !document.querySelector('dialog[open]');
 }
 
@@ -1805,34 +1816,98 @@ async function startInterface() {
 }
 void startInterface();
 
-controls.pairBtn.addEventListener('click', async () => {
-  if (transferStartLocked()) return;
-  const current = options();
-  if (!current.clientHost) {
-    status(uiText('Discover and select the PS5 first.'));
-    return;
-  }
+// Function = Pairing Console
+function currentPairingConsole(console) {
+  if (!console) return null;
+  return locatedConsoles.find(item => item.host === console.host
+    && item.hostId === console.hostId && consoleFirmware(item) === consoleFirmware(console));
+}
+
+// Function = Pairing Action
+function pairingActionAllowed(console) {
+  return !consoleSelectionLocked() && !discoveryPending && !manualConnectionPending && !firewallPending
+    && window.saveTransfer.pairingAvailable && console?.type === 'PS5'
+    && consoleInfo.hasPairingIdentity(console.hostId, console.firmware);
+}
+
+// Function = Pair Console
+async function pairLocatedConsole(console) {
+  const current = currentPairingConsole(console);
+  if (!pairingActionAllowed(current) || !['unpaired', 'previous'].includes(current.pairing)) return;
+  selectTransferConsole(current);
+  const request = ++pairingActionVersion;
+  const selected = options();
   activeTransfer = 'pair';
   showPairingModal();
   busy(true);
   status(uiText('Starting the pairing listener. Follow the instructions in the pairing window.'));
   try {
-    await window.saveTransfer.pair(current);
+    await window.saveTransfer.pair(selected);
   } catch (error) {
+    if (request !== pairingActionVersion || activeTransfer !== 'pair') return;
     activeTransfer = null;
     hidePairingModal();
     busy(false);
     status(uiText`Could not start pairing: ${error.message}`);
   }
-});
+}
 
-controls.pairingCancelBtn.addEventListener('click', async () => {
-  await window.saveTransfer.cancel();
+// Function = Forget Console
+async function forgetLocatedConsole(console) {
+  const current = currentPairingConsole(console);
+  if (!pairingActionAllowed(current) || !['paired', 'previous'].includes(current.pairing)
+      || typeof window.saveTransfer.forgetPairing !== 'function') return;
+  const hostId = current.hostId;
+  const identity = { hostId, systemVersion: consoleFirmware(current) };
+  pairingActionPending = true;
+  locatorPairingVersion++;
+  busy(Boolean(activeTransfer), { keepDialogs: true });
+  try {
+    const result = await window.saveTransfer.forgetPairing(identity);
+    if (result?.status !== 'unpaired') throw new Error('The saved pairing could not be forgotten.');
+    if (accountClosing) return;
+    locatorPairingVersion++;
+    for (const item of locatedConsoles) {
+      if (item.hostId !== hostId) continue;
+      item.pairing = 'unpaired';
+      consoleLocator?.updatePairing(item.host, 'unpaired');
+    }
+    status(uiText('Saved pairing forgotten. Pair this PS5 again to enable save transfers.'));
+  } catch (error) {
+    pairingRefreshPending = true;
+    if (!accountClosing) status(uiText`Could not forget pairing: ${error.message}`);
+  } finally {
+    pairingActionPending = false;
+    busy(Boolean(activeTransfer), { keepDialogs: true });
+    if (pairingRefreshPending && !accountClosing) void refreshLocatorPairing();
+  }
+}
+
+// Function = Cancel Pairing
+async function cancelPairing(event) {
+  if (activeTransfer !== 'pair') return;
+  event?.preventDefault();
+  if (controls.pairingCancelBtn.disabled) return;
+  const request = pairingActionVersion;
+  controls.pairingCancelBtn.disabled = true;
+  try {
+    await window.saveTransfer.cancel();
+  } catch (error) {
+    if (request === pairingActionVersion && activeTransfer === 'pair') {
+      controls.pairingCancelBtn.disabled = false;
+      status(uiText`Could not cancel pairing: ${error.message}`);
+    }
+    return;
+  }
+  if (request !== pairingActionVersion || activeTransfer !== 'pair') return;
+  pairingActionVersion++;
   activeTransfer = null;
   hidePairingModal();
   busy(false);
   status(uiText('Pairing cancelled.'));
-});
+}
+controls.pairingModal.addEventListener('cancel', cancelPairing);
+controls.pairingCancelBtn.addEventListener('click', cancelPairing);
 
 controls.uploadModalCloseBtn.addEventListener('click', hideUploadModal);
 
@@ -1889,6 +1964,7 @@ async function finishDownloadSession() {
 controls.finishBtn.addEventListener('click', finishDownloadSession);
 controls.localFinishDownloadBtn.addEventListener('click', finishDownloadSession);
 controls.cancelBtn.addEventListener('click', async () => {
+  if (activeTransfer === 'pair') return cancelPairing();
   if (activeTransfer === 'save-editor') {
     await cancelMySaveOperation();
     return;
@@ -1932,11 +2008,11 @@ window.saveTransfer.onEvent((event) => {
     busy(true);
   }
   if (event.type === 'paired') {
+    pairingActionVersion++;
     hidePairingModal();
     activeTransfer = null;
     busy(false);
     void refreshLocatorPairing();
-    if (!selectedLocatorConsole()) refreshPairingStatus();
     status(transferStatus(event));
   }
   if (event.type === 'powerRequired') showPowerModal();
