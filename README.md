@@ -25,6 +25,10 @@ This is research software. Back up your saves before using Upload. Upload can ov
 
 Console-to-PC downloading has been exercised on 13.60. On one tested 14.22 console, browsing from the home screen and downloading the save list worked with the decimal PSN account ID. GarlicTransfer accepts that ID directly or reads it from a standard PS4 USB backup folder. The one-time Data Transfer menu pairing alternative is experimental: its listener has automated protocol tests but has not yet completed a live PS5 pairing. Other firmware versions use the inferred major-version mapping and remain unverified.
 
+## iOS port (alpha)
+
+A proposed native SwiftUI client for iPhone and iPad is available in [ios/](ios/README.md). Standalone unsigned iOS releases are hosted at [GarlicTransfer-iOS](https://github.com/jxz4y/GarlicTransfer-iOS/releases) pending upstream distribution approval.
+
 ## Requirements
 
 - Node.js 18 or newer and npm.

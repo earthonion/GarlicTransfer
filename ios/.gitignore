@@ -1,0 +1,24 @@
+.build/
+build/
+*.xcodeproj/
+Payload/
+*.ipa
+.DS_Store
+
+App/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+
+# Private data and local build credentials
+.env
+.env.*
+*.p12
+*.mobileprovision
+*.pem
+*.key
+*.db
+*.sqlite
+*.sqlite3
+*.xcuserstate
+xcuserdata/
+DerivedData/
+*.log
+BuildInfo.plist

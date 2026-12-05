@@ -1,0 +1,112 @@
+import SwiftUI
+import GarlicCore
+
+@MainActor struct RemoteOracleSettingsView:View {
+    @AppStorage("privacyMode") private var privacyMode=false
+    @ObservedObject var model:Model
+    @State private var server=""
+    @State private var message=""
+    @State private var confirming=false
+    @State private var keyDraft=""
+    @State private var editingKey=false
+    @State private var showingKey=false
+    var body:some View {
+        PrivacyTextField("Server URL",text:$server).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(!model.canChangeWorkerOrigin)
+            .onAppear{server=model.workerOrigin.absoluteString}
+            .alert("Change worker server?",isPresented:$confirming) {
+                Button("Save"){do{try model.setWorkerOrigin(server);server=model.workerOrigin.absoluteString;keyDraft="";editingKey=false;showingKey=false;message="Server saved."}catch{message=error.localizedDescription}}
+                Button("Cancel",role:.cancel){}
+            } message:{Text("Only use a server you trust with your save files. Each server has separate authorization; your existing key is not sent to another server.")}
+        LabeledContent("Server key",value:model.credentials==nil ? "Not configured" : "••••••••••••")
+        if editingKey {
+            HStack {
+                Group {
+                    if showingKey && !privacyMode {TextField("Server key",text:$keyDraft)}
+                    else {SecureField("Server key",text:$keyDraft)}
+                }.textInputAutocapitalization(.never).autocorrectionDisabled()
+                if !privacyMode {Button {showingKey.toggle()} label:{Image(systemName:showingKey ? "eye.slash" : "eye")}.buttonStyle(.borderless).accessibilityLabel(showingKey ? "Hide server key" : "Show server key")}
+            }.disabled(!model.canChangeWorkerOrigin)
+            Button("Save server key"){
+                do {try model.setManualWorkerKey(keyDraft);keyDraft="";editingKey=false;showingKey=false;message="Server key saved. It will be used for the next request."}
+                catch {message=error.localizedDescription}
+            }.disabled(!model.canChangeWorkerOrigin || server != model.workerOrigin.absoluteString || keyDraft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+            Button("Cancel editing",role:.cancel){keyDraft="";editingKey=false;showingKey=false}
+        } else {
+            Button("Edit server key"){keyDraft=model.credentials?.worker_key ?? "";editingKey=true;showingKey=false}.disabled(!model.canChangeWorkerOrigin || server != model.workerOrigin.absoluteString)
+        }
+        Button("Save server"){confirming=true}.disabled(!model.canChangeWorkerOrigin || server==model.workerOrigin.absoluteString)
+        Button("Restore default server"){server=OnlineNetworkSettings.defaultOrigin.absoluteString;confirming=true}.disabled(!model.canChangeWorkerOrigin)
+        if !message.isEmpty {Text(model.localized(privacyMode ? "Hidden in Privacy mode" : message)).font(.caption).foregroundStyle(.secondary)}
+        if !model.canChangeWorkerOrigin {Text("Finish queued jobs before switching servers or keys.").font(.caption).foregroundStyle(.secondary)}
+    }
+}
+@MainActor struct OnlineProxyView:View {
+    @AppStorage("privacyMode") private var privacyMode=false
+    @ObservedObject var model:Model
+    @State private var draft=""
+    @State private var message=""
+    @State private var testing=false
+    @State private var tested:String?
+    var body:some View {
+        Group {
+                PrivacyTextField("http://127.0.0.1:7890",text:$draft).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(testing || model.busy)
+                    .onAppear{draft=model.proxyAddress}
+                Text("Optional HTTP, HTTPS or SOCKS5 proxy for in-app authorization requests, online save tools and update checks. PS5 transfers stay on the local network. Blank uses iOS networking defaults.").font(.caption).foregroundStyle(.secondary)
+                Button("Test proxy"){test()}.disabled(testing || model.busy)
+                if testing {ProgressView()}
+                Button("Save proxy"){
+                    do {try model.setOnlineProxy(draft);draft=model.proxyAddress;message="Proxy saved."}
+                    catch {message=error.localizedDescription}
+                }.disabled(testing || model.busy || (!draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && tested != draft))
+                Button("Clear proxy",role:.destructive){
+                    do {try model.setOnlineProxy("");draft="";tested=nil;message="Proxy cleared."}
+                    catch {message=error.localizedDescription}
+                }.disabled(testing || model.busy)
+                if !message.isEmpty {Text(model.localized(privacyMode ? "Hidden in Privacy mode" : message)).font(.caption).foregroundStyle(.secondary)}
+                Text("Only unauthenticated proxies are supported. External Safari and signing apps use their own network settings.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    private func test() {
+        let candidate=draft
+        let origin=model.workerOrigin
+        testing=true;tested=nil;message=""
+        Task {
+            defer{testing=false}
+            do {
+                let proxy=try OnlineNetworkSettings.proxy(candidate)
+                try await WorkerClient(origin:origin,proxy:proxy).testConnection()
+                tested=candidate;message="Server reachable. You can save this proxy."
+            } catch {message="Connection test failed. Check the proxy address and server connectivity."}
+        }
+    }
+}
+@MainActor struct LanguageSettingsView:View {
+    @ObservedObject var model:Model
+    var body:some View {
+        List {
+            Section("Language") {
+                languageButton("auto",name:model.localized("Automatic (system language)"))
+                languageButton("en",name:"English")
+                languageButton("es",name:"Español")
+                languageButton("fr",name:"Français")
+                languageButton("pt-BR",name:"Português (Brasil)")
+                languageButton("zh-Hans",name:"简体中文")
+                Text("Common app messages are translated. Original server and system diagnostics may remain in their original language.").font(.caption).foregroundStyle(.secondary)
+            }
+        }.navigationTitle("Language")
+    }
+    private func languageButton(_ code:String,name:String)->some View {
+        Button {
+            model.setUILanguage(code)
+        } label:{
+            HStack {
+                Text(verbatim:name).foregroundStyle(.primary)
+                Spacer()
+                if model.uiLanguage==code {
+                    Image(systemName:"checkmark").foregroundStyle(Color.accentColor)
+                }
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .accessibilityAddTraits(model.uiLanguage==code ? .isSelected : [])
+    }
+}

@@ -1,0 +1,139 @@
+name: Build GarlicTransfer iOS
+on:
+  workflow_dispatch:
+  workflow_call:
+    outputs:
+      artifact:
+        description: Name of the unsigned IPA artifact
+        value: ${{ jobs.build.outputs.artifact }}
+      build_number:
+        description: Internal iOS build number
+        value: ${{ jobs.build.outputs.build_number }}
+  pull_request:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+defaults:
+  run:
+    working-directory: ios
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'push' }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    outputs:
+      artifact: ${{ steps.package.outputs.artifact }}
+      build_number: ${{ steps.package.outputs.build_number }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Select newest available iOS 26 Xcode
+        run: |
+          candidate="$(find /Applications -maxdepth 1 -type d -name 'Xcode_26*.app' | sort -V | tail -n 1)"
+          if [ -n "$candidate" ]; then
+            sudo xcode-select -s "$candidate/Contents/Developer"
+          fi
+          xcodebuild -version
+      - name: Verify clean source tree
+        run: |
+          set -euo pipefail
+          if git ls-files -- . | grep -Ei '[.](p12|mobileprovision|key|pem|ipa|db|sqlite|sqlite3)$'; then
+            echo "::error::Unexpected private database, IPA, or credential file in source tree"
+            exit 1
+          fi
+      - name: Swift core tests
+        run: swift test
+      - name: Bundle pinned local PS5 helper
+        run: |
+          set -euo pipefail
+          root="https://raw.githubusercontent.com/earthonion/GarlicTransfer/dad7aa1d01efaa408ffa85910e44985a1c5a0b11/poc/local_worker"
+          mkdir -p App/Resources
+          curl -fL --retry 2 "$root/garlic-local-worker.elf" -o App/Resources/garlic-local-worker.elf
+          echo "69d553d2c24a9152bfed9e7dcdb843c85ff63748043f7f60aaf5b41e08740f4d  App/Resources/garlic-local-worker.elf" | shasum -a 256 -c -
+          curl -fL --retry 2 "$root/LICENSE" -o App/Resources/garlic-local-worker-LICENSE.txt
+          curl -fL --retry 2 "$root/UPSTREAM.md" -o App/Resources/garlic-local-worker-source.txt
+          printf '\nCorresponding source: https://github.com/earthonion/GarlicTransfer/tree/dad7aa1d01efaa408ffa85910e44985a1c5a0b11/poc/local_worker\n' >> App/Resources/garlic-local-worker-source.txt
+      - name: Bundle game artwork URL index (optional; no artwork files)
+        env:
+          ENABLE_GAME_COVER_INDEX: ${{ vars.ENABLE_GAME_COVER_INDEX }}
+        run: |
+          set -euo pipefail
+          root="https://raw.githubusercontent.com/sharpemu/sharpemu-site/11a5671ee8fff5d3ab2b509796528f6c1bcfd393"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          mkdir -p App/Resources
+          if [ "${ENABLE_GAME_COVER_INDEX:-false}" != "true" ]; then
+            printf '{}\n' > App/Resources/PS5CoverURLs.json
+            exit 0
+          fi
+          if curl -fL --retry 2 --max-time 60 "$root/src/data/games.json" -o "$tmp/games.json" &&
+             curl -fL --retry 2 --max-time 30 "$root/LICENSE" -o "$tmp/LICENSE" &&
+             python3 Scripts/GenerateGameCoverIndex.py "$tmp/games.json" App/Resources/PS5CoverURLs.json; then
+            cp "$tmp/LICENSE" App/Resources/GameCoverIndex-LICENSE.txt
+          else
+            printf '{}\n' > App/Resources/PS5CoverURLs.json
+            echo "::warning::Artwork URL index unavailable; the app will use placeholder icons."
+          fi
+      - name: Bundle application license and source notice
+        run: |
+          set -euo pipefail
+          cp LICENSE App/Resources/GarlicTransfer-LICENSE.txt
+          cp THIRD_PARTY_NOTICES.md App/Resources/GarlicTransfer-THIRD-PARTY.txt
+          printf 'Corresponding source: https://github.com/%s/tree/%s\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA" > App/Resources/GarlicTransfer-source.txt
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          swift Scripts/GenerateAppIcon.swift
+          xcodegen generate
+      - name: Build device app without signing
+        run: |
+          xcodebuild -project GarlicTransferIOS.xcodeproj -scheme GarlicTransferIOS -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' ARCHS=arm64 build
+      - name: Package unsigned IPA
+        id: package
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/GarlicTransferIOS.app Payload/
+          test -f Payload/GarlicTransferIOS.app/GarlicTransferIOS
+          /usr/bin/lipo Payload/GarlicTransferIOS.app/GarlicTransferIOS -verify_arch arm64
+          set -euo pipefail
+          plist=Payload/GarlicTransferIOS.app/Info.plist
+          version="$(/usr/libexec/PlistBuddy -c 'Print :GarlicBuildVersion' "$plist")"
+          number="$(/usr/libexec/PlistBuddy -c 'Print :GarlicBuildNumber' "$plist")"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$number" =~ ^[0-9]+$ ]]
+          artifact="GarlicTransfer-iOS-${version}"
+          /usr/bin/zip -qry "${artifact}.ipa" Payload
+          unzip -t "${artifact}.ipa"
+          if unzip -Z1 "${artifact}.ipa" | grep -Ei '[.](db|sqlite|sqlite3|p12|mobileprovision|pem|key)$'; then
+            echo "::error::Unexpected private data or credential file in IPA"
+            exit 1
+          fi
+          echo "artifact=${artifact}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${number}" >> "$GITHUB_OUTPUT"
+      - name: Upload development IPA
+        id: upload_ipa
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ${{ steps.package.outputs.artifact }}
+          path: ios/${{ steps.package.outputs.artifact }}.ipa
+          if-no-files-found: error
+      - name: Add IPA download to Actions summary
+        env:
+          IPA_NAME: ${{ steps.package.outputs.artifact }}.ipa
+          ARTIFACT_URL: ${{ steps.upload_ipa.outputs.artifact-url }}
+        run: |
+          {
+            echo '## Development IPA'
+            printf '**[Download %s](%s)**\n\n' "$IPA_NAME" "$ARTIFACT_URL"
+            printf 'Source commit: [%s](%s/%s/commit/%s)\n\n' "${GITHUB_SHA:0:7}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+            echo 'Sign in to GitHub to download the artifact ZIP, then extract the unsigned IPA and install it with your preferred signer.'
+          } >> "$GITHUB_STEP_SUMMARY"
