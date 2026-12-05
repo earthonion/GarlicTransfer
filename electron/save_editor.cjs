@@ -15,6 +15,8 @@ const { SaveTemps } = require('./save_temps.cjs');
 const { prepareDecryptedSave, inspectExternalWorkspace } = require('./external_save.cjs');
 const { validateReplacementKeystone, readRegionKeystone, prepareRegionWorkspace } = require('./region_prepare.cjs');
 const { readInlineFile, readWorkspacePage, applyWorkspacePages } = require('./editor_pages.cjs');
+const { askSaveAssistant, SAMPLE_BYTES } = require('./save_assistant.cjs');
+const { readWildsInventory } = require('./wilds_inventory.cjs');
 const { planWorkspaceSaves, scanWorkspace, readSfoFile, readChivesFile } = require('./workspace_saves.cjs');
 const { titlePlatform, inspectInputs, createInspectionContext } = require('./save_platform.cjs');
 const {
@@ -965,6 +967,27 @@ function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot,
   ipcMain.handle('save-editor:read', (event, { root, path: relative }) => useWorkspace(event, root, () => readWorkspaceFile(root, relative)));
   ipcMain.handle('save-editor:write', (event, { root, path: relative, data }) => useWorkspace(event, root, () => writeWorkspaceFile(root, relative, data, titleName)));
   ipcMain.handle('save-editor:read-page', (event, options) => useWorkspace(event, options.root, () => readWorkspacePage(options)));
+  ipcMain.handle('save-editor:ask-assistant', (event, { root, path: relative, question, game }) =>
+    useWorkspace(event, root, async () => {
+      const sample = await readWorkspacePage({ root, path: relative, offset: 0, length: SAMPLE_BYTES });
+      return askSaveAssistant({
+        question, game, filename: path.win32.basename(relative),
+        size: sample.size, bytes: Buffer.from(sample.data, 'base64'),
+      });
+    }));
+  ipcMain.handle('save-editor:wilds-inventory', (event, { root, path: relative }) =>
+    useWorkspace(event, root, async () => {
+      if (path.win32.basename(relative).toLowerCase() !== 'data001slot.bin') throw new Error('Select data001Slot.bin.');
+      const length = 1024 * 1024;
+      const first = await readWorkspacePage({ root, path: relative, offset: 0, length });
+      if (first.size > MAX_EDITOR_BYTES) throw new Error('The Wilds save exceeds the inventory reader size limit.');
+      const chunks = [Buffer.from(first.data, 'base64')];
+      for (let offset = length; offset < first.size; offset += length) {
+        const page = await readWorkspacePage({ root, path: relative, offset, length, version: first.version });
+        chunks.push(Buffer.from(page.data, 'base64'));
+      }
+      return readWildsInventory(Buffer.concat(chunks));
+    }));
   ipcMain.handle('save-editor:write-pages', (event, options) => useWorkspace(event, options.root, () => writeWorkspacePages(options, titleName)));
   ipcMain.handle('save-editor:add', (event, { root }) => useWorkspace(event, root, async () => {
     const result = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'] });

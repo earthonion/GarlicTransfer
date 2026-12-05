@@ -549,6 +549,28 @@
                     <div id="editorScroll" aria-hidden="true" hidden><div id="editorScrollTrack"></div></div>
                   </div>
                   <p id="editorHint" class="hint">Select a file to edit. Metadata and sce_sys files are protected from deletion.</p>
+                  <details id="saveAssistantPanel" class="save-inspector">
+                    <summary>Ask about this save</summary>
+                    <p class="hint">Ollama on this device receives your question, the game and file names, and up to the first 4 KiB of the saved file.</p>
+                    <form id="saveAssistantForm">
+                      <label for="saveAssistantQuestion">Question</label>
+                      <input id="saveAssistantQuestion" required maxlength="1500" placeholder="What format does this file use?">
+                      <button type="submit">Ask Ollama</button>
+                    </form>
+                    <p id="saveAssistantAnswer" role="status" aria-live="polite"></p>
+                  </details>
+                  <details id="wildsInventoryPanel" class="save-inspector" hidden>
+                    <summary>Monster Hunter Wilds inventory</summary>
+                    <label for="wildsInventorySearch">Filter by item name, ID, or location</label>
+                    <input id="wildsInventorySearch" type="search">
+                    <p id="wildsInventoryStatus" role="status" aria-live="polite"></p>
+                    <div class="save-inventory-table">
+                      <table>
+                        <thead><tr><th>Item</th><th>Amount</th><th>Location</th><th>Hunter</th><th>Slot</th><th>Item ID</th></tr></thead>
+                        <tbody id="wildsInventoryRows"></tbody>
+                      </table>
+                    </div>
+                  </details>
                   <div class="editor-actions">
                     <button id="saveEncryptFileBtn" class="btn-primary editor-btn" type="button">Save &amp; encrypt</button>
                     <button id="saveFileBtn" class="editor-btn" type="button">Save file</button>
@@ -705,6 +727,7 @@
   <script src="paged_editor.js"></script>
   <script src="editor_text_scroll.js"></script>
   <script src="editor_scroll.js"></script>
+  <script src="save_inspector.js"></script>
   <script src="my_saves.js"></script>
 </body>
 </html>

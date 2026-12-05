@@ -160,6 +160,10 @@ The source power signal is sent automatically after one second. If the PS5 asks 
 
 ## Local saves
 
+Open a file in a decrypted workspace and expand **Ask about this save** to ask the local Ollama model about the selected file. Install and start [Ollama](https://ollama.com/download), then run `ollama pull qwen2.5:3b` once. The assistant runs for any game and uses the file name, game name when available, file size, and up to the first 4 KiB from the saved file. Its answers are read-only and may be limited for compressed or undocumented formats.
+
+For Monster Hunter Wilds PS5, open `data001Slot.bin` and expand **Monster Hunter Wilds inventory** for a searchable list of item names and quantities from the Item Box, Item Pouch, Ammo Pouch, and saved loadouts. The inventory reader works independently of Ollama. The item-name mapping uses data from [RE Engine Save Editor](https://github.com/kvasszn/ree-save-editor).
+
 Click **Browse local saves** to list files downloaded from the selected console profile. **Export** copies a file to a directory of your choice. **Import** replaces the selected local file after a backup confirmation and regenerates its size, SHA-256, GFP5 header, and local manifests for the next upload.
 
 A [macOS / PS5 14.22 field report](docs/macos-ps5-14.22-report.md) records a tested
