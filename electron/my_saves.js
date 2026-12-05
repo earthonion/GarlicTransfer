@@ -1185,6 +1185,9 @@ function goToEditorOffset() {
 
 // Function = Show Draft
 function renderEditor(draft, mode, dirty) {
+  window.SaveInspector?.setFile({
+    root: decryptedWorkspace, path: selectedWorkspaceFile.path, game: workspaceDetails?.gameName,
+  });
   myControls.fileEditorPanel.hidden = false;
   openSaveDialog(myControls.fileEditorDialog);
   myControls.editorFileName.textContent = selectedWorkspaceFile.path;
@@ -1270,6 +1273,7 @@ async function scrollEditorTo(offset) {
 
 // Function = Editor Closing
 function hideEditorWindow() {
+  window.SaveInspector?.setFile(null);
   resetEditorDraft();
   editorScroller?.reset();
   closeSaveDialog(myControls.fileEditorDialog);

@@ -118,6 +118,8 @@ contextBridge.exposeInMainWorld('saveEditor', {
   read: (options) => ipcRenderer.invoke('save-editor:read', options),
   write: (options) => ipcRenderer.invoke('save-editor:write', options),
   readPage: (options) => ipcRenderer.invoke('save-editor:read-page', options),
+  askAssistant: options => ipcRenderer.invoke('save-editor:ask-assistant', options),
+  wildsInventory: options => ipcRenderer.invoke('save-editor:wilds-inventory', options),
   writePages: (options) => ipcRenderer.invoke('save-editor:write-pages', options),
   add: (root) => ipcRenderer.invoke('save-editor:add', { root }),
   replace: (options) => ipcRenderer.invoke('save-editor:replace', options),

@@ -764,6 +764,13 @@ body[data-layout="cmp"] .classic-library-tree.cmp-tree { display: none; }
 .file-editor-modal .dropdown-content button { display: block; }
 .file-editor-modal #editorStatus { margin: 10px 0 0; font-size: 12px; overflow-wrap: anywhere; }
 .file-editor-modal #editorStatus:empty { display: none; }
+.save-inspector { padding: 8px 0; }
+.save-inspector summary { cursor: pointer; }
+.save-inspector form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.save-inspector form input { flex: 1 1 240px; }
+#saveAssistantAnswer { white-space: pre-wrap; overflow-wrap: anywhere; }
+#saveAssistantAnswer:empty { display: none; }
+.save-inventory-table { max-height: 260px; overflow: auto; }
 .re-region-modal form { margin: 0; }
 .re-region-modal #reRegionCurrentTitle { overflow-wrap: anywhere; }
 .region-keystone-drop { display: grid; gap: 6px; padding: 12px; border: 1px dashed var(--border); border-radius: 6px; text-align: center; }
