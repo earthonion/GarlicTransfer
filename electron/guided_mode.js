@@ -115,11 +115,11 @@
 
     async function prepare() {
       if (phase !== 'finishing') return;
-      phase = 'preparing'; message = 'Downloading and encrypting the community save for your PS5 account…'; render();
+      phase = 'preparing'; message = 'Downloading and resigning the community save for your PS5 account…'; render();
       try {
         await api.guidedPrepare(session.id, choice.id);
         if (phase !== 'preparing') return;
-        phase = 'ready'; message = 'Your original backup is safe. The replacement is ready to upload.';
+        phase = 'ready'; message = 'Your original backup is safe. The replacement is signed for your selected PS5 account and ready to upload.';
         render();
       } catch (error) { fail(error); }
     }

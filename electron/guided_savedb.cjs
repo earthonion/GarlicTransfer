@@ -97,7 +97,9 @@ function createGuidedSaves({ storageRoot, loadSettings, assertNoTransfer, fsImpl
     const record = session(id);
     const game = titleId(selection.titleId);
     const entry = readManifestEntry(record.metadata, selection.libraryEntryId);
-    if (entry.titleId !== game || entry.userId !== selection.userId || !/^[0-9a-f]{16}$/i.test(entry.accountId)) {
+    if (entry.titleId !== game || entry.userId !== selection.userId
+        || !/^(?!0+$)[0-9a-f]{16}$/i.test(entry.accountId)
+        || (selection.accountId && selection.accountId.toLowerCase() !== entry.accountId.toLowerCase())) {
       throw new Error('The downloaded backup does not match the chosen game and PS5 user.');
     }
     const files = entry.files.map(file => localSaveFile(record.metadata, selection.libraryEntryId, file.file));
@@ -125,12 +127,17 @@ function createGuidedSaves({ storageRoot, loadSettings, assertNoTransfer, fsImpl
         throw new Error('The community save metadata does not match the selected game or contains multiple saves.');
       }
       const output = path.join(replacement, 'encrypted.zip');
+      // Save DB provides decrypted files. Encrypting for the destination account
+      // performs the resign in one job. The manifest holds the canonical account
+      // ID; runSaveJob converts PS5 IDs to worker byte order exactly once.
       await runSaveJob({ ...settings, operation: 'encrypt', platform, workspace, output, accountId,
+        useCurrentAccount: false, targetTitleId: undefined, replacementKeystone: undefined,
         useRemoteOracle: true, singleSaveOnly: true, python, resourceRoot, workDir, sender, signal, titleName });
       const images = path.join(replacement, 'encrypted');
       await runZip(python, resourceRoot, workDir, 'extract', output, images, { signal });
       const image = await readEncryptedResult(images, platform, signal);
-      record.prepared = { entryId, externalImage: image.companion ? images : image.image };
+      record.prepared = { entryId, accountId, titleId: game, userId: record.backup.userId,
+        externalImage: image.companion ? images : image.image };
       return { titleId: game, backupFolder: record.root };
     } finally {
       await fsImpl.rm(workspace, { recursive: true, force: true }).catch(() => {});
@@ -143,6 +150,10 @@ function createGuidedSaves({ storageRoot, loadSettings, assertNoTransfer, fsImpl
     if (!record.prepared || !record.backup) throw new Error('Prepare the replacement after backing up the original save.');
     if (String(options.hostId).toLowerCase() !== record.hostId.toLowerCase()) throw new Error('The receiving PS5 changed. Start again.');
     verifyBackup(id, record.backup);
+    if (record.prepared.accountId !== record.backup.accountId || record.prepared.titleId !== record.backup.titleId
+        || record.prepared.userId !== record.backup.userId) {
+      throw new Error('The replacement must be resigned again for the selected PS5 user.');
+    }
     return { ...options, useRemoteOracle: true, consoleManifest: true, profileRoot: record.root,
       libraryRoot: record.root, metadata: record.metadata, output: record.output, assets: record.assets,
       storage: false, userId: record.backup.userId, userName: 'user', entryIds: [], uploadKind: 'external',
