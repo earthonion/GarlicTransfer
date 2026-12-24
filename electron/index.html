@@ -16,6 +16,7 @@
     <div class="brand"><span class="classic-brand" data-i18n-skip>Garlic<strong>Transfer</strong></span><span class="cmp-brand cmp-only"><img alt="Spicy Garlic mascot"><span data-i18n-skip>Spicy Garlic<small>GarlicTransfer</small></span></span></div>
     <nav class="nav">
       <button class="nav-item active" data-page="console" type="button">Console</button>
+      <button class="nav-item" data-page="guided" type="button">Guided Save</button>
       <button class="nav-item" data-page="download" type="button">Download</button>
       <button class="nav-item" data-page="upload" type="button">Upload</button>
       <button class="nav-item" data-page="library" type="button">Library</button>
@@ -85,6 +86,46 @@
       <button id="cmpViewLog" type="button">View log</button>
     </div>
     <div class="page-scroll">
+
+      <section id="guidedPage" class="page" hidden>
+        <div class="page-header">
+          <h2>Guided Save</h2>
+          <p class="page-desc">Replace a save on your PS5 with a matching community save. Your original save is backed up first.</p>
+        </div>
+        <div id="guidedAuth" class="card">
+          <h3>Sign in to GarlicSaves</h3>
+          <p class="card-hint">Authorize this installation to use Save DB and remote save processing.</p>
+          <button id="guidedSignin" class="btn-primary" type="button">Sign in</button>
+        </div>
+        <div id="guidedConsole" class="card" hidden>
+          <div class="console-locator-heading"><h3>Connect your PS5</h3><button id="guidedFind" type="button">Find PS5</button></div>
+          <div id="guidedConsoles" class="guided-choices"></div>
+          <button id="guidedPair" class="btn-primary" type="button" disabled>Pair PS5</button>
+        </div>
+        <div id="guidedGames" class="card" hidden>
+          <h3>Games on your PS5</h3>
+          <p id="guidedEmptyGames" class="card-hint" hidden>No saved games with a linked PSN account were found.</p>
+          <div id="guidedGameList" class="guided-choices"></div>
+        </div>
+        <div id="guidedMatches" class="card" hidden>
+          <h3 id="guidedGameTitle">Community saves</h3>
+          <p id="guidedEmptyMatches" class="card-hint" hidden>No community saves for this game ID.</p>
+          <div id="guidedMatchList" class="guided-choices"></div>
+          <p class="card-hint">Back up all original save files for this game, then prepare the replacement. The PS5 will restart after backup.</p>
+          <button id="guidedBackup" class="btn-primary" type="button" disabled>Back up &amp; prepare replacement</button>
+        </div>
+        <div id="guidedReady" class="card" hidden>
+          <h3 id="guidedReadyHeading">Replacement ready</h3>
+          <p class="card-hint">Your original backup is saved separately. Follow the PS5 instructions to import the prepared replacement.</p>
+          <button id="guidedUpload" class="btn-primary" type="button">Upload to PS5</button>
+        </div>
+        <p id="guidedStatus" role="status" aria-live="polite"></p>
+        <div class="guided-actions">
+          <button id="guidedBackupLocation" type="button" hidden>Open original backup</button>
+          <button id="guidedCancel" type="button" hidden>Cancel</button>
+          <button id="guidedReset" type="button" hidden>Start over</button>
+        </div>
+      </section>
 
       <!-- ═══ Console ═══ -->
       <section id="consolePage" class="page">
@@ -1130,6 +1171,7 @@
   <script src="update_prompt.js"></script>
   <script src="ps5_errors.js"></script>
   <script src="upload_queue.js"></script>
+  <script src="guided_mode.js"></script>
   <script src="renderer.js"></script>
   <script src="priority_queue_view.js"></script>
   <script src="settings_extras.js"></script>

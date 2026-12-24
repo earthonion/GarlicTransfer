@@ -27,6 +27,18 @@ This is research software. Back up your saves before using Upload. Upload can ov
 
 Console-to-PC downloading has been exercised on 13.60. On one tested 14.22 console, browsing from the home screen and downloading the save list worked with the decimal PSN account ID. GarlicTransfer accepts that ID directly or reads it from a standard PS4 USB backup folder. The one-time Data Transfer menu pairing alternative is experimental: its listener has automated protocol tests but has not yet completed a live PS5 pairing. Other firmware versions use the inferred major-version mapping and remain unverified.
 
+## Guided Save (desktop)
+
+Guided Save combines GarlicSaves installation authorization, PS5 pairing, and community save replacement into one page.
+
+1. Open **Guided Save**, sign in to GarlicSaves, discover your PS5, and pair it if needed.
+2. Choose **Read games from PS5**, then select a game and its console user.
+3. Choose a community save with the exact same PPSA or CUSA title ID.
+4. Select **Back up & prepare replacement**. The original game's save files and console manifest are downloaded to a separate folder under **Guided Backups** in your configured save storage. The community save is then encrypted for that PS5 user's account.
+5. Once the backup and replacement are ready, select **Upload to PS5** and follow the console's Data Transfer prompts. Keep the original backup, especially if the console requires deleting the existing game save before import.
+
+The server needs authenticated GET /api/v1/savedb?title_id=...&page=... and GET /api/v1/savedb/<entry_id>/download?title_id=... endpoints. They return matching catalog metadata and a ZIP for the selected entry respectively, using the existing installation worker-key header.
+
 ## iOS / iPadOS
 
 Native PS5 save management for iPhone and iPad, developed and maintained by [jxz4y](https://github.com/jxz4y).

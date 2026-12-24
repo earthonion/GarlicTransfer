@@ -72,6 +72,17 @@ contextBridge.exposeInMainWorld('saveTransfer', {
   useDroppedUploadItem: (droppedPath, output) => ipcRenderer.invoke('upload:dropped-item', { droppedPath, output }),
   exportEntryZip: (output, entryId, suggestedName, storage = false) => ipcRenderer.invoke('dialog:export-zip', { output, entryId, suggestedName, storage }),
   pair: (options) => ipcRenderer.invoke('transfer:pair', options),
+  guidedBegin: hostId => ipcRenderer.invoke('guided:begin', hostId),
+  guidedCatalog: titleId => ipcRenderer.invoke('guided:catalog', titleId),
+  guidedBackup: (id, selection) => ipcRenderer.invoke('guided:backup', { id, selection }),
+  guidedPrepare: (id, entryId) => ipcRenderer.invoke('guided:prepare', { id, entryId }),
+  guidedUpload: (id, options) => ipcRenderer.invoke('guided:upload', { id, options }),
+  onGuidedEvent: callback => {
+    const listener = (_event, detail) => callback(detail);
+    ipcRenderer.on('guided:event', listener);
+    return () => ipcRenderer.removeListener('guided:event', listener);
+  },
+
   pairingStatus: (identity) => ipcRenderer.invoke('transfer:pair-status', identity),
   pairingInfo: (identity) => ipcRenderer.invoke('transfer:pair-info', identity),
   pairingInfos: (identities) => ipcRenderer.invoke('transfer:pair-infos', identities),

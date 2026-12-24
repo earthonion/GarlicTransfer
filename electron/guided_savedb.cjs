@@ -1,0 +1,155 @@
+'use strict';
+
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { Readable, Transform } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
+const { fetchRemote } = require('./proxy.cjs');
+const { consoleProfilePath, consoleManifestPath } = require('./folder_paths.js');
+const { readManifestEntry, localSaveFile } = require('./download_layout.cjs');
+
+const TITLE = /^(?:PPSA|CUSA)\d{5}$/;
+const MAX_ARCHIVE_BYTES = 520 * 1024 * 1024;
+
+function titleId(value) {
+  const title = String(value || '').toUpperCase();
+  if (!TITLE.test(title)) throw new Error('Choose a valid PS4 or PS5 game.');
+  return title;
+}
+
+function remoteSettings(settings) {
+  if (!settings.workerKey || !settings.installationId) throw new Error('Sign in to GarlicSaves first.');
+  const base = new URL(settings.serverUrl);
+  if (!['https:', 'http:'].includes(base.protocol) || base.username || base.password) {
+    throw new Error('Invalid GarlicSaves server URL.');
+  }
+  return { base: base.href.replace(/\/+$/, ''), headers: { 'X-Worker-Key': settings.workerKey } };
+}
+
+async function responseError(response) {
+  if (response.status === 404) return new Error('Save DB is unavailable on this server or the save was removed.');
+  if (response.status === 401 || response.status === 403) return new Error('Authorize GarlicTransfer with your GarlicSaves account again.');
+  return new Error(`GarlicSaves returned HTTP ${response.status}.`);
+}
+
+async function catalog(settings, title, fetchImpl = fetchRemote) {
+  title = titleId(title);
+  const { base, headers } = remoteSettings(settings);
+  const rows = [];
+  for (let page = 1; page <= 100; page++) {
+    const url = `${base}/api/v1/savedb?title_id=${encodeURIComponent(title)}&page=${page}`;
+    const response = await fetchImpl(url, { headers, redirect: 'error', signal: AbortSignal.timeout(20000) }, settings.proxyUrl);
+    if (!response.ok) throw await responseError(response);
+    const body = await response.json();
+    if (!Array.isArray(body.entries)) throw new Error('Invalid Save DB catalog response.');
+    for (const entry of body.entries) {
+      if (!Number.isSafeInteger(entry.id) || entry.id < 1 || entry.title_id !== title) throw new Error('Save DB returned an invalid game match.');
+      rows.push({ id: entry.id, title: String(entry.title || title), titleId: title,
+        description: String(entry.description || ''), score: Number(entry.score || 0) });
+    }
+    if (!body.has_next) return rows;
+  }
+  throw new Error('Save DB returned too many pages.');
+}
+
+async function downloadArchive(settings, title, id, output, signal, fetchImpl = fetchRemote) {
+  const { base, headers } = remoteSettings(settings);
+  const response = await fetchImpl(`${base}/api/v1/savedb/${id}/download?title_id=${encodeURIComponent(title)}`,
+    { headers, redirect: 'error', signal }, settings.proxyUrl);
+  if (!response.ok) throw await responseError(response);
+  const size = Number(response.headers.get('content-length') || 0);
+  if (size > MAX_ARCHIVE_BYTES || !response.body) throw new Error('Save DB archive is too large or empty.');
+  let length = 0;
+  const limit = new Transform({ transform(chunk, _encoding, callback) {
+    length += chunk.length;
+    callback(length > MAX_ARCHIVE_BYTES ? new Error('Save DB archive is too large.') : null, chunk);
+  } });
+  const handle = await fs.open(output, 'wx', 0o600);
+  try { await pipeline(Readable.fromWeb(response.body), limit, handle.createWriteStream(), { signal }); }
+  finally { await handle.close(); }
+  if (!length || (size && length !== size)) throw new Error('Save DB archive download was incomplete.');
+}
+
+function createGuidedSaves({ storageRoot, loadSettings, assertNoTransfer, fsImpl = fs }) {
+  const sessions = new Map();
+  function session(id) {
+    const record = sessions.get(id);
+    if (!record) throw new Error('Start a new guided session.');
+    return record;
+  }
+  async function begin(hostId) {
+    if (!/^[0-9a-f]{12}$/i.test(hostId || '')) throw new Error('Select a paired PS5 with a known console ID.');
+    remoteSettings(loadSettings());
+    const library = storageRoot();
+    await fsImpl.mkdir(library, { recursive: true });
+    const root = path.join(await fsImpl.realpath(library), 'Guided Backups');
+    await fsImpl.mkdir(root, { recursive: true, mode: 0o700 });
+    if ((await fsImpl.lstat(root)).isSymbolicLink()) throw new Error('Linked backup folders are not supported.');
+    const backupRoot = await fsImpl.mkdtemp(path.join(root, 'PS5-'));
+    const id = randomUUID();
+    const record = { id, hostId, root: backupRoot, metadata: consoleManifestPath(backupRoot, hostId),
+      output: consoleProfilePath(backupRoot, hostId), assets: path.join(backupRoot, 'Saves') };
+    sessions.set(id, record);
+    return { ...record };
+  }
+  function verifyBackup(id, selection) {
+    const record = session(id);
+    const game = titleId(selection.titleId);
+    const entry = readManifestEntry(record.metadata, selection.libraryEntryId);
+    if (entry.titleId !== game || entry.userId !== selection.userId || !/^[0-9a-f]{16}$/i.test(entry.accountId)) {
+      throw new Error('The downloaded backup does not match the chosen game and PS5 user.');
+    }
+    const files = entry.files.map(file => localSaveFile(record.metadata, selection.libraryEntryId, file.file));
+    if (!files.length) throw new Error('The original save backup is missing.');
+    record.backup = { libraryEntryId: selection.libraryEntryId, titleId: game, userId: entry.userId, accountId: entry.accountId };
+    return { fileCount: files.length, folder: record.root };
+  }
+  async function prepare({ id, entryId }, { signal, python, resourceRoot, workDir, runZip, workspaceInfo, runSaveJob, readEncryptedResult, titleName, sender }) {
+    await assertNoTransfer();
+    const record = session(id);
+    if (!record.backup) throw new Error('Back up the original console save first.');
+    if (!Number.isSafeInteger(entryId) || entryId < 1) throw new Error('Choose a Save DB entry.');
+    verifyBackup(id, record.backup);
+    const { titleId: game, accountId } = record.backup;
+    const settings = loadSettings();
+    const replacement = await fsImpl.mkdtemp(path.join(record.root, 'replacement-'));
+    const input = path.join(replacement, 'community.zip'), workspace = path.join(replacement, 'workspace');
+    const platform = game.startsWith('PPSA') ? 'ps5' : 'ps4';
+    record.prepared = null;
+    try {
+      await downloadArchive(settings, game, entryId, input, signal);
+      await runZip(python, resourceRoot, workDir, 'extract-community', input, workspace, { signal });
+      const info = await workspaceInfo(workspace, undefined, titleName, signal);
+      if (info.titleId !== game || info.platform !== platform || info.batchError || info.saves.length > 1) {
+        throw new Error('The community save metadata does not match the selected game or contains multiple saves.');
+      }
+      const output = path.join(replacement, 'encrypted.zip');
+      await runSaveJob({ ...settings, operation: 'encrypt', platform, workspace, output, accountId,
+        useRemoteOracle: true, singleSaveOnly: true, python, resourceRoot, workDir, sender, signal, titleName });
+      const images = path.join(replacement, 'encrypted');
+      await runZip(python, resourceRoot, workDir, 'extract', output, images, { signal });
+      const image = await readEncryptedResult(images, platform, signal);
+      record.prepared = { entryId, externalImage: image.companion ? images : image.image };
+      return { titleId: game, backupFolder: record.root };
+    } finally {
+      await fsImpl.rm(workspace, { recursive: true, force: true }).catch(() => {});
+      await fsImpl.rm(input, { force: true }).catch(() => {});
+      if (!record.prepared) await fsImpl.rm(replacement, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+  function uploadOptions(id, options) {
+    const record = session(id);
+    if (!record.prepared || !record.backup) throw new Error('Prepare the replacement after backing up the original save.');
+    if (String(options.hostId).toLowerCase() !== record.hostId.toLowerCase()) throw new Error('The receiving PS5 changed. Start again.');
+    verifyBackup(id, record.backup);
+    return { ...options, useRemoteOracle: true, consoleManifest: true, profileRoot: record.root,
+      libraryRoot: record.root, metadata: record.metadata, output: record.output, assets: record.assets,
+      storage: false, userId: record.backup.userId, userName: 'user', entryIds: [], uploadKind: 'external',
+      externalImage: record.prepared.externalImage, externalAccountId: record.backup.accountId,
+      titleId: record.backup.titleId, historyTitles: [record.backup.titleId] };
+  }
+  return { begin, verifyBackup, prepare, uploadOptions, catalog: game => catalog(loadSettings(), game) };
+}
+
+module.exports = { createGuidedSaves, catalog, titleId };

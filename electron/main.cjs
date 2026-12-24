@@ -30,6 +30,7 @@ const i18n = require('./i18n.js');
 const { titleName } = require('./titles.cjs');
 const { pairingPrefixPath, existingPairingPrefix, setAsideRefusedPairing, pairingInfo, pairingInfos, forgetPairings, clearPairings } = require('./pairing_store.cjs');
 const { registerSaveEditor, stopSaveJobs, hasActiveSaveJob } = require('./save_editor.cjs');
+const { createGuidedSaves } = require('./guided_savedb.cjs');
 const { LocalPcStore } = require('./local_pc.cjs');
 const { LocalFolderStore } = require('./local_folder.cjs');
 const { inspectInputs, inspectArchives } = require('./save_platform.cjs');
@@ -66,6 +67,14 @@ const localFolder = new LocalFolderStore({
   inspectArchives: (inputs, options) => inspectArchives(inputs, { ...options, python: pythonBin(), resourceRoot, workDir }),
 });
 let storageQueue = Promise.resolve(), storageOperations = 0;
+const guidedSaves = createGuidedSaves({
+  storageRoot: configuredStorageRoot, loadSettings,
+  assertNoTransfer: async () => {
+    for (let i = 0; active?.kind === 'download' && active.completed && i < 40; i++) await new Promise(resolve => setTimeout(resolve, 100));
+    if (active) throw new Error('Finish the PS5 download session first.');
+  },
+});
+
 
 // Function = Storage Root
 function configuredStorageRoot(settings = loadSettings()) {
@@ -1157,6 +1166,11 @@ ipcMain.handle('transfer:finish', () => {
   active.process.stdin.write(`${JSON.stringify({ action: 'finish' })}\n`);
 });
 ipcMain.handle('transfer:upload', (_event, options) => startUpload(options));
+ipcMain.handle('guided:begin', (_event, hostId) => { requireTransferAvailable(); return guidedSaves.begin(hostId); });
+ipcMain.handle('guided:catalog', (_event, titleId) => guidedSaves.catalog(titleId));
+ipcMain.handle('guided:backup', (_event, { id, selection }) => guidedSaves.verifyBackup(id, selection));
+ipcMain.handle('guided:upload', (_event, { id, options }) => startUpload(guidedSaves.uploadOptions(id, options)));
+
 ipcMain.handle('transfer:users', (_event, metadataPath) => getUsers(metadataPath));
 ipcMain.handle('transfer:inventory', (_event, metadataPath) => getInventory(metadataPath));
 ipcMain.handle('local:inventory', (_event, assets) => runLocalSaveOperation('list', [assets]));
@@ -1535,6 +1549,7 @@ ipcMain.handle('accounts:display-mode', (_event, mode) => accountStore.setDispla
 ipcMain.handle('accounts:use-current', (_event, value) => accountStore.setUseCurrent(value));
 
 registerSaveEditor({
+  guidedSaves,
   titleName,
   ipcMain,
   app,

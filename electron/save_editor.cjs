@@ -1038,7 +1038,7 @@ async function planLocalFolderSaves(workspace, options, signal) {
 }
 
 // Function = Register Save Editor
-function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot, workDir, pcStore, storageAccess = action => action(), localFolder,
+function registerSaveEditor({ guidedSaves, ipcMain, app, dialog, shell, python, resourceRoot, workDir, pcStore, storageAccess = action => action(), localFolder,
   requireLocalFolderAvailable, ensureLocalWorker, titleName, requireStableNetwork }) {
   const temporaryStore = createTemporaryStore(app.getPath('temp'));
 
@@ -1258,6 +1258,14 @@ function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot,
     }
   }
 
+  if (guidedSaves) ipcMain.handle('guided:prepare', (event, options) => saveOperation(event, signal =>
+    guidedSaves.prepare(options, {
+      signal, python, resourceRoot, workDir, runZip, workspaceInfo, runSaveJob, readEncryptedResult, titleName,
+      sender: {
+        isDestroyed: () => event.sender.isDestroyed(),
+        send(channel, detail) { event.sender.send(channel === 'save-editor:event' ? 'guided:event' : channel, detail); },
+      },
+    })));
   // Function Save Cancel
   ipcMain.handle('save-editor:cancel', async event => {
     const job = activeJob;
