@@ -52,8 +52,8 @@
         const game = button(entry.name || entry.title, detail, () => selectGame(entry, user), selected?.entry.id === entry.id);
         game.disabled = !hasMatch(entry) || choosing;
         const importButton = document.createElement('button');
-        importButton.type = 'button'; importButton.textContent = 'Import my save'; importButton.disabled = choosing;
-        importButton.setAttribute('aria-label', `Import my save for ${entry.name || entry.title}`);
+        importButton.type = 'button'; importButton.textContent = 'Import my own save'; importButton.disabled = choosing;
+        importButton.setAttribute('aria-label', `Import my own save for ${entry.name || entry.title}`);
         importButton.addEventListener('click', () => void selectImport(entry, user));
         row.append(game, importButton);
         return row;

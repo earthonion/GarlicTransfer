@@ -33,7 +33,7 @@ Guided Save combines GarlicSaves installation authorization, PS5 pairing, and co
 
 1. Open **Guided Save**, sign in to GarlicSaves, discover your PS5, and pair it if needed.
 2. Choose **Read games from PS5**, then select a game and its console user.
-3. Games with a Save DB match appear first. Choose a matching community save or select **Import my save** beside a game to use a local encrypted save or ZIP. Select **Show all games** to import for games without a community match.
+3. Games with a Save DB match appear first. Choose a matching community save or select **Import my own save** beside a game to use a local encrypted save or ZIP. Select **Show all games** to import for games without a community match.
 4. Select **Back up & prepare replacement**. The original game's save files and console manifest are downloaded to a separate folder under **Guided Backups** in your configured save storage. The replacement is then encrypted for that PS5 user's account.
 5. Once the backup and replacement are ready, select **Upload to PS5** and follow the console's Data Transfer prompts. Keep the original backup, especially if the console requires deleting the existing game save before import.
 
