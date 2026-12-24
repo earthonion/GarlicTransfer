@@ -323,10 +323,10 @@ for (const platform of ['ps5', 'ps4']) test(`${platform} decrypt, encrypt, and r
     assert.doesNotMatch(records[0].body.toString('latin1'), /name="account_id"/);
     assert.ok(records.every(record => record.body.toString('latin1').includes(`name="platform"\r\n\r\n${platform}\r\n`)));
     if (platform === 'ps4') assert.ok(records[0].body.toString('latin1').includes('filename="encrypted.img.bin"'));
-    const expectedAccount = platform === 'ps5' ? '0807060504030201' : '0102030405060708';
+    const expectedAccount = '0807060504030201';
     assert.ok(records[1].body.toString('latin1').includes(`name="account_id"\r\n\r\n${expectedAccount}\r\n`));
     assert.match(records[1].body.toString('latin1'), /DATA\/save.dat/);
-    const expectedTarget = platform === 'ps5' ? '0100000000000000' : '0000000000000001';
+    const expectedTarget = '0100000000000000';
     assert.ok(records[2].body.toString('latin1').includes(`name="account_id"\r\n\r\n${expectedTarget}\r\n`));
     assert.equal(events.some((event) => event.type === 'log' && event.message === 'worker complete'), true);
   } finally {

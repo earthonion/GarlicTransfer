@@ -53,7 +53,9 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: node --test tests/*.test.cjs
-      - run: npm audit --audit-level=moderate
+      - name: Audit npm dependencies
+        shell: cmd
+        run: npm.cmd audit --audit-level=moderate --json
       - run: npx electron-builder --win --publish never
       - uses: actions/upload-artifact@v6
         if: ${{ github.server_url == 'https://github.com' }}

@@ -229,11 +229,11 @@ for (const platform of ['ps5', 'ps4']) test(`${platform} canceled Export keeps t
   await assert.rejects(f.call('save-editor:finish-resign', { temporaryId: ready.temporaryId, action: 'export' }));
 });
 
-for (const platform of ['ps4', 'ps5']) test(`${platform} remote prepared resign submits one direct job with the existing account encoding`, async t => {
+for (const platform of ['ps4', 'ps5']) test(`${platform} remote prepared resign submits one direct job with the worker account byte order`, async t => {
   const f = await fixture(t, { platform, remote: true });
   const ready = await f.call('save-editor:prepare-resign', f.options);
   assert.equal(f.calls.length, 0); assert.equal(f.remoteCalls.length, 1);
-  const expectedAccount = platform === 'ps4' ? TARGET : Buffer.from(TARGET, 'hex').reverse().toString('hex');
+  const expectedAccount = '7766554433221100';
   assert.equal(f.remoteCalls[0].operation, 'resign');
   assert.equal(f.remoteCalls[0].platform, platform); assert.equal(f.remoteCalls[0].accountId, expectedAccount);
   assert.deepEqual(f.remoteCalls[0].files.sort(), (platform === 'ps4' ? [f.name, 'SAVE.bin'] : [f.name]).sort());

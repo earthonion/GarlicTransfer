@@ -188,7 +188,7 @@ for (const name of ['BedrockCache', 'sdimg_BedrockCache']) {
     assert.deepEqual(await fs.readFile(f.selected), f.original);
     assert.deepEqual(await fs.readFile(path.join(f.mixedRoot, `${name.replace(/^sdimg_/i, '')}.bin`)), companion());
     assert.deepEqual(f.records.map(job => [job.operation, job.platform, job.accountId]),
-      [['decrypt', 'ps4', null], ['encrypt', 'ps4', TARGET]]);
+      [['decrypt', 'ps4', null], ['encrypt', 'ps4', '8877665544332211']]);
     assert.deepEqual(f.records[0].inputs.sort(), [name, `${name.replace(/^sdimg_/i, '')}.bin`].sort());
     const inventory = await f.pcStore.inventory();
     assert.deepEqual(inventory.entries.map(entry => [entry.title, entry.owner, entry.files.map(file => file.file)]),
