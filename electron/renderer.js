@@ -1631,9 +1631,15 @@ controls.discoverBtn.addEventListener('click', async () => {
     const consoles = consoleInfo.normalizeConsoles(await window.saveTransfer.discover(options()));
     if (request !== consoleScanVersion || consoleSelectionLocked()) return;
     const notice = showLocatedConsoles(consoles);
-    consoleLocatorStatus((consoles.length
-      ? uiText`Found ${consoles.length} console(s). Choose JB for a helper or OFW for transfers.`
-      : uiText('No consoles found. Check the network and firewall.')) + (notice ? ` ${notice}` : ''));
+    if (currentPage === 'guided') {
+      consoleLocatorStatus(consoles.some(console => console.type === 'PS5')
+        ? uiText('Choose your PS5 to continue.')
+        : uiText('No PS5 found. Check the network and firewall.'));
+    } else {
+      consoleLocatorStatus((consoles.length
+        ? uiText`Found ${consoles.length} console(s). Choose JB for a helper or OFW for transfers.`
+        : uiText('No consoles found. Check the network and firewall.')) + (notice ? ` ${notice}` : ''));
+    }
   } catch (error) {
     if (request === consoleScanVersion && !consoleSelectionLocked()) consoleLocatorStatus(uiText`Discovery failed: ${error.message}`);
   } finally {

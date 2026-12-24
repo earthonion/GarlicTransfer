@@ -20,6 +20,7 @@
       const row = document.createElement('button');
       row.type = 'button'; row.className = 'guided-choice';
       row.classList.toggle('selected', active);
+      row.setAttribute('aria-pressed', String(active));
       const name = document.createElement('strong'); name.textContent = label;
       const description = document.createElement('span'); description.textContent = detail;
       row.append(name, description); row.addEventListener('click', action);
@@ -28,17 +29,29 @@
 
     function render() {
       const authorized = actions.authorized();
-      const consoles = actions.consoles();
+      const consoles = actions.consoles().filter(console => console.type === 'PS5');
       const target = actions.target();
+      const step = !session || phase === 'browsing' ? 'Connect'
+        : ['ready', 'uploading', 'complete'].includes(phase) ? 'Upload' : 'Choose';
+      for (const name of ['Connect', 'Choose', 'Upload']) {
+        $('guidedStep' + name).setAttribute('aria-current', name === step ? 'step' : 'false');
+      }
       $('guidedAuth').hidden = authorized;
       $('guidedConsole').hidden = !authorized || Boolean(session);
       $('guidedSignin').disabled = actions.busy();
       $('guidedFind').disabled = actions.busy();
       const list = $('guidedConsoles');
-      list.replaceChildren(...consoles.filter(console => console.type === 'PS5').map(console =>
-        button(root.YouTubeMode?.enabled ? 'PS5 console' : console.name || 'PS5 console',
-          console.pairing === 'paired' ? 'Paired' : 'Select and pair',
-          () => actions.select(console), console.host === target?.host)));
+      list.replaceChildren(...consoles.map(console => {
+        const paired = console.pairing === 'paired';
+        const item = button(root.YouTubeMode?.enabled ? 'PS5 console' : console.name || 'PS5 console',
+          paired ? 'Paired' : console.pairing === 'checking' ? 'Checking pairing…' : 'Pairing required',
+          () => actions.select(console), console.host === target?.host);
+        item.classList.toggle('guided-paired', paired);
+        item.disabled = actions.busy();
+        return item;
+      }));
+      $('guidedEmptyConsoles').hidden = consoles.length > 0;
+      $('guidedPair').hidden = !consoles.length;
       $('guidedPair').disabled = !target || actions.busy() || target.pairing === 'checking';
       $('guidedPair').textContent = target?.pairing === 'paired' ? 'Read games from PS5' : 'Pair PS5';
       $('guidedGames').hidden = !session || !['games', 'catalog', 'matches'].includes(phase);
@@ -78,9 +91,8 @@
       $('guidedUpload').hidden = phase === 'complete';
       $('guidedReadyHeading').textContent = phase === 'complete' ? 'Replacement sent' : 'Replacement ready';
       $('guidedBackupLocation').hidden = !downloaded;
-      $('guidedReset').hidden = !session;
-      $('guidedReset').disabled = running();
-      $('guidedCancel').hidden = !ownsTransfer() || phase === 'ready';
+      $('guidedReset').hidden = !session || running();
+      $('guidedCancel').hidden = !ownsTransfer() || !running();
       $('guidedStatus').textContent = message;
     }
 
