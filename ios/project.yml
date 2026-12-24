@@ -54,9 +54,9 @@ targets:
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to your PS5 on your local network.
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
-        MARKETING_VERSION: 0.4.30
-        CURRENT_PROJECT_VERSION: 531
-        GARLIC_CI_BUILD_OFFSET: 531
+        MARKETING_VERSION: 0.4.31
+        CURRENT_PROJECT_VERSION: 532
+        GARLIC_CI_BUILD_OFFSET: 532
         GARLIC_BUILD_REPOSITORY: unknown
         TARGETED_DEVICE_FAMILY: '1,2'
         CODE_SIGNING_ALLOWED: NO
