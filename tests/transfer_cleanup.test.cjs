@@ -222,10 +222,68 @@ test('a completed upload removes its fresh staging after source close', async t 
   const stage = uploadStage(f);
   f.children[0].emit('close', 0); await tick();
   const source = f.children[1];
-  source.stdout.emit('data', Buffer.from('cmd=0xb3\n'));
+  source.stdout.emit('data', Buffer.from('[cmd] response complete cmd=0xb3\n'));
   assert.equal(fs.existsSync(stage), true);
   source.emit('close', 0); await cleaned(stage);
   assert.equal(vm.runInContext('active', f.context), null);
+});
+
+async function uploadCompletionFixture(t) {
+  const f = fixture(t);
+  const messages = [];
+  const timers = new Set();
+  f.context.setTimeout = (run, delay) => {
+    const timer = { run, delay };
+    timers.add(timer);
+    return timer;
+  };
+  f.context.clearTimeout = timer => timers.delete(timer);
+  f.context.capture = (type, detail) => messages.push({ type, detail });
+  vm.runInContext('send = capture', f.context);
+  f.context.startUpload(stagedOptions(f));
+  const stage = uploadStage(f);
+  f.children[0].emit('close', 0); await tick();
+  const source = f.children[1];
+  return { source, stage, timers, messages, log: (...lines) => source.stdout.emit('data', Buffer.from(lines.join('\n') + '\n')) };
+}
+
+test('acknowledged upload finishes when both channels close without an explicit disconnect', async t => {
+  const f = await uploadCompletionFixture(t);
+  f.log('[cmd] response complete cmd=0xb3', '[tcp] waiting for the next command connection on 1004',
+    '[data] session ended: connection closed after 0/24 bytes');
+  assert.equal(f.messages.filter(event => event.type === 'done').length, 0);
+  assert.equal(f.timers.size, 1);
+  assert.equal([...f.timers][0].delay, 5000);
+  [...f.timers][0].run();
+  assert.equal(f.source.killed, true);
+  assert.equal(f.messages.filter(event => event.type === 'done').length, 1);
+  assert.equal(fs.existsSync(f.stage), true);
+  f.source.emit('close', 0); await cleaned(f.stage);
+  assert.equal(f.messages.filter(event => event.type === 'done').length, 1);
+});
+
+test('a command reconnect after a data-channel acknowledgement preserves reboot authentication', async t => {
+  const f = await uploadCompletionFixture(t);
+  f.log('[data] response complete cmd=0xb3', '[tcp] waiting for the next command connection on 1004');
+  assert.equal(f.timers.size, 1);
+  f.log('[tcp] connection from console', '[cmd] response complete cmd=0xb0',
+    '[tcp] waiting for the next command connection on 1004');
+  assert.equal(f.timers.size, 0);
+  assert.equal(f.source.killed, undefined);
+  f.log('[tcp] connection from console', '[cmd] response complete cmd=0x93',
+    '[cmd] session ended: connection closed after 0/24 bytes');
+  assert.equal(f.messages.filter(event => event.type === 'done').length, 1);
+  f.source.emit('close', 0); await cleaned(f.stage);
+});
+
+test('a B3 request without an acknowledgement does not turn an early disconnect into success', async t => {
+  const f = await uploadCompletionFixture(t);
+  f.log('[data] cmd=0xb3 sub=1 version=0x1 body=0', '[tcp] waiting for the next command connection on 1004',
+    '[data] session ended: connection closed after 0/24 bytes');
+  assert.equal(f.timers.size, 0);
+  assert.equal(f.messages.filter(event => event.type === 'done').length, 0);
+  assert.equal(f.messages.filter(event => event.type === 'error').length, 1);
+  f.source.emit('close', 0); await cleaned(f.stage);
 });
 
 test('a canceled old child cannot finish a newer transfer session', async t => {

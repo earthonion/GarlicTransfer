@@ -269,6 +269,7 @@ function stopActive() {
   active = null;
   if (session) session.canceled = true;
   if (session && session.powerTimer) clearTimeout(session.powerTimer);
+  if (session?.disconnectTimer) clearTimeout(session.disconnectTimer);
   if (session && session.metadataProcess && !session.metadataClosed) session.metadataProcess.kill();
   if (session && session.process && session.process.exitCode === null) {
     if (session.kind === 'upload' && session.process.stdin.writable) session.process.stdin.end();
@@ -826,10 +827,16 @@ function startUpload(options) {
         if (line.includes("type 'power'")) {
           send('status', { step: 3, message: 'Sending the source power signal automatically in 1 second.' });
         }
-        if (line.toLowerCase().includes('cmd=0xb3')) {
+        const command = line.toLowerCase();
+        if (/^\[(?:cmd|data)\] response complete cmd=0xb3$/.test(command)) {
           session.transferFinished = true;
           send('status', { step: 3, message: 'Save data sent. Waiting for the console to disconnect.' });
         }
+        if (line.startsWith('[tcp] connection from ')) session.commandWaiting = false;
+        if (line.startsWith('[tcp] waiting for the next command connection on ')) session.commandWaiting = true;
+        if (line.startsWith('[data] connection from ')) session.dataClosed = false;
+        if (line === '[data] session ended: connection closed after 0/24 bytes'
+            || command === '[data] response complete cmd=0xb3') session.dataClosed = true;
         if (line.toLowerCase().includes('response complete cmd=0xb0')) {
           session.rebootRequested = true;
           send('status', { step: 3, message: 'Reboot requested. Waiting for the console to reconnect for reboot authentication.' });
@@ -849,6 +856,21 @@ function startUpload(options) {
           send('done', { message: 'Save upload and reboot authentication completed.' });
           stopActive();
           return;
+        }
+        // Some consoles close both channels after acknowledging B3 and never send
+        // 0x94. Give them time to reconnect for the normal disconnect/reboot path.
+        const disconnectedAfterTransfer = session.transferFinished && session.commandWaiting
+          && session.dataClosed && !session.rebootRequested;
+        if (disconnectedAfterTransfer && !session.disconnectTimer) {
+          session.disconnectTimer = setTimeout(() => {
+            if (active !== session || session.completed) return;
+            session.completed = true;
+            send('done', { message: 'Save upload completed. The console closed the transfer session.' });
+            stopActive();
+          }, 5000);
+        } else if (!disconnectedAfterTransfer && session.disconnectTimer) {
+          clearTimeout(session.disconnectTimer);
+          session.disconnectTimer = null;
         }
         if (line.includes('[dt] power-button simulation signalled')) session.powerSignalled = true;
         if (line.includes('[data] connection from')) session.dataConnected = true;

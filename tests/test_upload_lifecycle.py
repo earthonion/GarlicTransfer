@@ -13,7 +13,7 @@ from poc.dt_psk_client import derive_keys
 class UploadLifecycleTests(unittest.TestCase):
     def test_b3_waits_for_disconnect_instead_of_killing_backend(self):
         source = Path(__file__).resolve().parent.parent.joinpath("electron", "main.cjs").read_text()
-        b3 = source.index("if (line.toLowerCase().includes('cmd=0xb3'))")
+        b3 = source.index("response complete cmd=0xb3$")
         b4 = source.index("if (session.transferFinished && !session.rebootRequested && line.toLowerCase().includes('response complete cmd=0x94'))")
         self.assertIn("session.transferFinished = true", source[b3:b4])
         self.assertNotIn("stopActive", source[b3:b4])

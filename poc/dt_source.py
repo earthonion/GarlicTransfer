@@ -595,6 +595,7 @@ def serve_data(client, oracle_host, oracle_port):
             send_record(client, send_key, send_nonce, send_sequence, response)
             send_sequence += 1
             if cmd == 0xB3:
+                print(f"[data] response complete cmd={cmd:#x}", flush=True)
                 break
         else:
             log_unsupported_command(cmd, sub, version, size, "data")
