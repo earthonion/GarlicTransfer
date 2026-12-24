@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { createHash } = require('node:crypto');
-const { catalog, createGuidedSaves } = require('../electron/guided_savedb.cjs');
+const { catalog, availableTitles, createGuidedSaves } = require('../electron/guided_savedb.cjs');
 
 const game = 'PPSA12345', userId = 'aabbccdd', accountId = '0102030405060708', hostId = 'AABBCCDDEEFF';
 const settings = { serverUrl: 'https://example.test', workerKey: 'test-only', installationId: 'test-installation' };
@@ -22,6 +22,18 @@ test('catalog loads exact title across every page with installation authenticati
   assert.deepEqual(entries.map(entry => entry.id), [1, 2]);
   assert.equal(request.length, 2);
   await assert.rejects(catalog(settings, game, async () => Response.json({ entries: [{ id: 1, title_id: 'PPSA00000' }] })), /invalid game match/);
+});
+
+test('availability checks only the first page of each unique title', async () => {
+  const requested = [];
+  const result = await availableTitles(settings, ['PPSA12345', 'ppsa12345', 'CUSA54321'], async url => {
+    const params = new URL(url).searchParams;
+    assert.equal(params.get('page'), '1');
+    const title = params.get('title_id'); requested.push(title);
+    return Response.json({ entries: title === game ? [{ id: 1, title_id: title }] : [], has_next: title === game });
+  });
+  assert.deepEqual(result, { titles: [game], incomplete: false });
+  assert.deepEqual(requested, [game, 'CUSA54321']);
 });
 
 test('fresh backup is required, original stays untouched, and upload is locked to the selected user and console', async t => {
@@ -79,6 +91,7 @@ test('fresh backup is required, original stays untouched, and upload is locked t
 
 for (const platform of ['ps5', 'ps4']) test(`guided ${platform} resigns decrypted community data for the destination with correct wire byte order`, async t => {
   const { makeSfo } = require('./fixtures/sfo.cjs');
+  const { SaveTemps } = require('../electron/save_temps.cjs');
   const { runZip, workspaceInfo, runSaveJob, readEncryptedResult } = require('../electron/save_editor.cjs');
   const resources = path.resolve(__dirname, '..');
   const python = process.platform === 'win32' ? 'python' : 'python3';
@@ -111,6 +124,7 @@ for (const platform of ['ps5', 'ps4']) test(`guided ${platform} resigns decrypte
   await runZip(python, resources, resources, 'pack', encrypted, output);
 
   const requests = [];
+  let decryptedResult = input;
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/api/v1/savedb/99/download') {
@@ -121,10 +135,10 @@ for (const platform of ['ps5', 'ps4']) test(`guided ${platform} resigns decrypte
       for await (const chunk of req) chunks.push(chunk);
       requests.push(Buffer.concat(chunks).toString('latin1'));
       res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify({ job_id: 'test-job', status: 'queued' }));
+      res.end(JSON.stringify({ job_id: requests.at(-1).includes('name="operation"\r\n\r\ndecrypt') ? 'decrypt-job' : 'encrypt-job', status: 'queued' }));
     } else if (url.pathname.endsWith('/result')) {
       res.setHeader('Content-Type', 'application/zip');
-      res.end(await fs.readFile(output));
+      res.end(await fs.readFile(url.pathname.includes('decrypt-job') ? decryptedResult : output));
     } else {
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ id: 'test-job', status: 'done', logs: [] }));
@@ -164,4 +178,31 @@ for (const platform of ['ps5', 'ps4']) test(`guided ${platform} resigns decrypte
   assert.equal(upload.externalAccountId, targetAccount, 'transfer metadata keeps canonical ID');
   assert.equal(upload.userId, userId);
   assert.deepEqual(await fs.readFile(path.join(backup, 'sdimg_DATA')), image);
+
+  const temporaryStore = new SaveTemps(path.join(root, 'temps'));
+  try {
+    const dependencies = { signal: new AbortController().signal, python, resourceRoot: resources, workDir: resources,
+      runZip, workspaceInfo, runSaveJob, readEncryptedResult, temporaryStore };
+    const localImage = path.join(encrypted, 'sdimg_DATA');
+    await guided.prepare({ id: session.id, inputs: [localImage] }, dependencies);
+    assert.equal(requests.length, 3);
+    assert.ok(requests[1].includes('name="operation"\r\n\r\ndecrypt\r\n'));
+    assert.ok(requests[2].includes(`name="account_id"\r\n\r\n${expectedWireAccount}\r\n`));
+    assert.equal(guided.uploadOptions(session.id, { hostId }).externalAccountId, targetAccount);
+
+    await guided.prepare({ id: session.id, inputs: [input] }, dependencies);
+    assert.equal(requests.length, 4, 'decrypted local ZIP only needs encryption');
+    assert.ok(requests[3].includes(`name="account_id"\r\n\r\n${expectedWireAccount}\r\n`));
+
+    decryptedResult = path.join(root, 'different-game.zip');
+    await fs.writeFile(path.join(workspace, 'sce_sys', 'param.sfo'),
+      makeSfo(sourceAccount, platform === 'ps5' ? 'PPSA54321' : 'CUSA54321'));
+    await fs.writeFile(path.join(workspace, 'chives.json'), JSON.stringify({ title_id: title }));
+    await runZip(python, resources, resources, 'pack', workspace, decryptedResult);
+    await assert.rejects(guided.prepare({ id: session.id, inputs: [localImage] }, dependencies), /does not match/);
+    assert.equal(requests.length, 5, 'a wrong-title import does not submit encryption');
+    assert.throws(() => guided.uploadOptions(session.id, { hostId }), /Prepare/);
+    assert.deepEqual(await fs.readFile(path.join(backup, 'sdimg_DATA')), image);
+  } finally { await temporaryStore.close(); }
+
 });

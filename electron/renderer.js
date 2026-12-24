@@ -2592,6 +2592,7 @@ if (window.GarlicGuidedMode && window.saveTransfer.guidedBegin) {
         metadata: session.metadata, assets: session.assets,
       }),
       download: ids => startDownload(ids),
+      chooseImport: () => window.saveEditor.chooseInput(),
       finish: async () => {
         if (!browseSessionActive || activeTransfer) throw new Error('The PS5 download session is not ready.');
         activeTransfer = 'finish'; busy(true);

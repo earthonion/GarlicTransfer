@@ -827,6 +827,9 @@ async function runSaveJob(options, trustedInspection) {
       : await scanWorkspace(workspace, undefined, fsPromises, signal);
     if (encryptionScan.error) throw encryptionScan.error;
     const sfo = await firstWorkspaceSfo(workspace, encryptionScan.sfoCandidates, encryptionScan.sfoInfo, signal);
+    if (options.expectedTitleId && sfo.titleId !== options.expectedTitleId) {
+      throw new Error('The save’s param.sfo title ID does not match the selected game.');
+    }
     platform = titlePlatform(sfo.titleId) || platform;
   }
   const local = useRemoteOracle === false;
@@ -1260,7 +1263,7 @@ function registerSaveEditor({ guidedSaves, ipcMain, app, dialog, shell, python, 
 
   if (guidedSaves) ipcMain.handle('guided:prepare', (event, options) => saveOperation(event, signal =>
     guidedSaves.prepare(options, {
-      signal, python, resourceRoot, workDir, runZip, workspaceInfo, runSaveJob, readEncryptedResult, titleName,
+      signal, python, resourceRoot, workDir, runZip, workspaceInfo, runSaveJob, readEncryptedResult, titleName, temporaryStore,
       sender: {
         isDestroyed: () => event.sender.isDestroyed(),
         send(channel, detail) { event.sender.send(channel === 'save-editor:event' ? 'guided:event' : channel, detail); },

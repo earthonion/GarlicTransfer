@@ -5,6 +5,7 @@
     const $ = id => document.getElementById(id);
     let session = null, phase = 'setup', entries = [], users = [], selected = null, choice = null;
     let matches = [], generation = 0, downloaded = false, message = '';
+    let available = new Set(), showAll = false, checking = false, incomplete = false, choosing = false;
     const running = () => ['browsing', 'backing', 'finishing', 'preparing', 'uploading'].includes(phase);
     const ownsTransfer = () => Boolean(session) && !['complete', 'error'].includes(phase);
     const namedUser = user => user ? (root.YouTubeMode?.enabled ? 'PS5 user' : user.name || 'PS5 user') : 'PS5 user';
@@ -41,17 +42,36 @@
       $('guidedPair').disabled = !target || actions.busy() || target.pairing === 'checking';
       $('guidedPair').textContent = target?.pairing === 'paired' ? 'Read games from PS5' : 'Pair PS5';
       $('guidedGames').hidden = !session || !['games', 'catalog', 'matches'].includes(phase);
-      $('guidedGameList').replaceChildren(...gameList().map(entry => {
+      const games = gameList();
+      const hasMatch = entry => available.has(entry.title.toUpperCase());
+      const visible = showAll ? [...games].sort((a, b) => Number(hasMatch(b)) - Number(hasMatch(a))) : games.filter(hasMatch);
+      $('guidedGameList').replaceChildren(...visible.map(entry => {
         const user = users.find(user => String(user.id).toLowerCase() === String(entry.owner).toLowerCase());
-        return button(entry.name || entry.title, `${entry.title} · ${namedUser(user)}`, () => selectGame(entry, user),
-          selected?.entry.id === entry.id);
+        const row = document.createElement('div'); row.className = 'guided-game-row';
+        const detail = `${entry.title} · ${namedUser(user)}`;
+        const game = button(entry.name || entry.title, detail, () => selectGame(entry, user), selected?.entry.id === entry.id);
+        game.disabled = !hasMatch(entry) || choosing;
+        const importButton = document.createElement('button');
+        importButton.type = 'button'; importButton.textContent = 'Import my save'; importButton.disabled = choosing;
+        importButton.setAttribute('aria-label', `Import my save for ${entry.name || entry.title}`);
+        importButton.addEventListener('click', () => void selectImport(entry, user));
+        row.append(game, importButton);
+        return row;
       }));
-      $('guidedEmptyGames').hidden = gameList().length > 0;
+      $('guidedShowAll').hidden = !games.length;
+      $('guidedShowAll').textContent = showAll ? 'Show Save DB matches only' : 'Show all games';
+      $('guidedShowAll').setAttribute('aria-pressed', String(showAll));
+      $('guidedEmptyGames').hidden = visible.length > 0;
+      $('guidedEmptyGames').textContent = !games.length ? 'No saved games with a linked PSN account were found.'
+        : checking ? 'Checking which games have community saves…'
+        : incomplete ? 'Some Save DB matches could not be checked. Show all games to import your own save.'
+        : 'No games have a Save DB match. Show all games to import your own save.';
       $('guidedMatches').hidden = !['catalog', 'matches'].includes(phase);
+      $('guidedImportNotice').hidden = !choice?.inputs;
       $('guidedGameTitle').textContent = selected ? `${selected.entry.name || selected.entry.title} · ${selected.entry.title}` : '';
       $('guidedMatchList').replaceChildren(...matches.map(entry => button(entry.title,
         [entry.description || 'Community save', `${entry.score} points`].join(' · '), () => { choice = entry; render(); }, choice?.id === entry.id)));
-      $('guidedEmptyMatches').hidden = phase !== 'matches' || matches.length > 0;
+      $('guidedEmptyMatches').hidden = phase !== 'matches' || matches.length > 0 || Boolean(choice?.inputs);
       $('guidedBackup').disabled = !choice || phase !== 'matches' || actions.busy();
       $('guidedReady').hidden = !['ready', 'uploading', 'complete'].includes(phase);
       $('guidedUpload').disabled = phase !== 'ready' || actions.busy();
@@ -77,7 +97,7 @@
     }
 
     async function selectGame(entry, user) {
-      if (!['games', 'catalog', 'matches'].includes(phase)) return;
+      if (!['games', 'catalog', 'matches'].includes(phase) || choosing) return;
       const request = ++generation;
       selected = { entry, user }; choice = null; matches = [];
       phase = 'catalog'; message = 'Finding matching community saves…'; render();
@@ -91,6 +111,38 @@
         phase = 'games'; message = error.message;
       }
       render();
+    }
+
+    async function checkMatches() {
+      const current = session;
+      checking = true; render();
+      try {
+        const result = await api.guidedAvailableTitles(gameList().map(entry => entry.title));
+        if (session !== current) return;
+        available = new Set(result.titles); incomplete = result.incomplete;
+      } catch {
+        if (session !== current) return;
+        incomplete = true;
+      } finally {
+        if (session === current) { checking = false; render(); }
+      }
+    }
+
+    async function selectImport(entry, user) {
+      if (!['games', 'catalog', 'matches'].includes(phase) || choosing) return;
+      const current = session;
+      choosing = true; render();
+      try {
+        const inputs = await actions.chooseImport();
+        if (session !== current || !['games', 'catalog', 'matches'].includes(phase) || !inputs?.length) return;
+        generation++;
+        selected = { entry, user }; choice = { inputs }; matches = [];
+        phase = 'matches'; message = 'Your local save is selected. Back up the original to prepare the import.';
+      } catch (error) {
+        if (session === current) message = error.message;
+      } finally {
+        choosing = false; render();
+      }
     }
 
     async function backup() {
@@ -107,7 +159,7 @@
         const entry = entries.find(entry => entry.id === selected.entry.id);
         if (!entry?.libraryEntryId) throw new Error('A complete original save backup could not be verified.');
         await api.guidedBackup(session.id, { libraryEntryId: entry.libraryEntryId, titleId: entry.title,
-          userId: String(selected.user.id).toLowerCase() });
+          userId: String(selected.user.id).toLowerCase(), accountId: selected.user.accountId });
         message = 'Backup verified. Closing the PS5 download session…'; render();
         await actions.finish();
       } catch (error) { fail(error); }
@@ -115,9 +167,10 @@
 
     async function prepare() {
       if (phase !== 'finishing') return;
-      phase = 'preparing'; message = 'Downloading and resigning the community save for your PS5 account…'; render();
+      phase = 'preparing'; message = choice.inputs ? 'Verifying and resigning your imported save…'
+        : 'Downloading and resigning the community save for your PS5 account…'; render();
       try {
-        await api.guidedPrepare(session.id, choice.id);
+        await api.guidedPrepare(session.id, choice.id, choice.inputs);
         if (phase !== 'preparing') return;
         phase = 'ready'; message = 'Your original backup is safe. The replacement is signed for your selected PS5 account and ready to upload.';
         render();
@@ -145,7 +198,7 @@
       }
       if (event.type === 'ready') {
         if (phase === 'browsing') {
-          users = event.users || users; phase = 'games'; message = 'Select a game from your console.'; render();
+          users = event.users || users; phase = 'games'; message = ''; void checkMatches();
         } else if (phase === 'backing' && downloaded) void finishBackup();
       }
       if (event.type === 'downloaded' && phase === 'backing' && event.entryIds?.includes(selected.entry.id)) downloaded = true;
@@ -160,11 +213,12 @@
       if (running()) return;
       if (actions.sessionOpen()) await actions.cancel();
       generation++; session = null; phase = 'setup'; entries = []; users = []; selected = null; choice = null;
-      matches = []; downloaded = false; message = ''; render();
+      matches = []; available = new Set(); showAll = false; checking = false; incomplete = false; downloaded = false; message = ''; render();
     }
     $('guidedSignin').addEventListener('click', actions.signIn);
     $('guidedFind').addEventListener('click', actions.discover);
     $('guidedPair').addEventListener('click', () => void readGames());
+    $('guidedShowAll').addEventListener('click', () => { showAll = !showAll; render(); });
     $('guidedBackup').addEventListener('click', () => void backup());
     $('guidedUpload').addEventListener('click', () => void upload());
     $('guidedReset').addEventListener('click', () => void reset());

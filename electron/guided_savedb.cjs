@@ -6,6 +6,7 @@ const { randomUUID } = require('node:crypto');
 const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { fetchRemote } = require('./proxy.cjs');
+const { inspectInputs } = require('./save_platform.cjs');
 const { consoleProfilePath, consoleManifestPath } = require('./folder_paths.js');
 const { readManifestEntry, localSaveFile } = require('./download_layout.cjs');
 
@@ -33,24 +34,48 @@ async function responseError(response) {
   return new Error(`GarlicSaves returned HTTP ${response.status}.`);
 }
 
+async function catalogPage(settings, title, page, fetchImpl) {
+  const { base, headers } = remoteSettings(settings);
+  const url = `${base}/api/v1/savedb?title_id=${encodeURIComponent(title)}&page=${page}`;
+  const response = await fetchImpl(url, { headers, redirect: 'error', signal: AbortSignal.timeout(20000) }, settings.proxyUrl);
+  if (!response.ok) throw await responseError(response);
+  const body = await response.json();
+  if (!Array.isArray(body.entries)) throw new Error('Invalid Save DB catalog response.');
+  return { hasNext: body.has_next, entries: body.entries.map(entry => {
+    if (!Number.isSafeInteger(entry.id) || entry.id < 1 || entry.title_id !== title) throw new Error('Save DB returned an invalid game match.');
+    return { id: entry.id, title: String(entry.title || title), titleId: title,
+      description: String(entry.description || ''), score: Number(entry.score || 0) };
+  }) };
+}
+
 async function catalog(settings, title, fetchImpl = fetchRemote) {
   title = titleId(title);
-  const { base, headers } = remoteSettings(settings);
   const rows = [];
   for (let page = 1; page <= 100; page++) {
-    const url = `${base}/api/v1/savedb?title_id=${encodeURIComponent(title)}&page=${page}`;
-    const response = await fetchImpl(url, { headers, redirect: 'error', signal: AbortSignal.timeout(20000) }, settings.proxyUrl);
-    if (!response.ok) throw await responseError(response);
-    const body = await response.json();
-    if (!Array.isArray(body.entries)) throw new Error('Invalid Save DB catalog response.');
-    for (const entry of body.entries) {
-      if (!Number.isSafeInteger(entry.id) || entry.id < 1 || entry.title_id !== title) throw new Error('Save DB returned an invalid game match.');
-      rows.push({ id: entry.id, title: String(entry.title || title), titleId: title,
-        description: String(entry.description || ''), score: Number(entry.score || 0) });
-    }
-    if (!body.has_next) return rows;
+    const result = await catalogPage(settings, title, page, fetchImpl);
+    rows.push(...result.entries);
+    if (!result.hasNext) return rows;
   }
   throw new Error('Save DB returned too many pages.');
+}
+
+async function availableTitles(settings, titles, fetchImpl = fetchRemote) {
+  const ids = [...new Set(titles.map(titleId))];
+  const found = new Set();
+  let next = 0;
+  let incomplete = false;
+  // Only read the first page, with bounded parallelism across unique title IDs.
+  await Promise.all(Array.from({ length: Math.min(4, ids.length) }, async () => {
+    while (next < ids.length) {
+      const title = ids[next++];
+      try {
+        if ((await catalogPage(settings, title, 1, fetchImpl)).entries.length) found.add(title);
+      } catch {
+        incomplete = true;
+      }
+    }
+  }));
+  return { titles: ids.filter(title => found.has(title)), incomplete };
 }
 
 async function downloadArchive(settings, title, id, output, signal, fetchImpl = fetchRemote) {
@@ -107,32 +132,57 @@ function createGuidedSaves({ storageRoot, loadSettings, assertNoTransfer, fsImpl
     record.backup = { libraryEntryId: selection.libraryEntryId, titleId: game, userId: entry.userId, accountId: entry.accountId };
     return { fileCount: files.length, folder: record.root };
   }
-  async function prepare({ id, entryId }, { signal, python, resourceRoot, workDir, runZip, workspaceInfo, runSaveJob, readEncryptedResult, titleName, sender }) {
+  async function prepare({ id, entryId, inputs }, { signal, python, resourceRoot, workDir, runZip, workspaceInfo, runSaveJob, readEncryptedResult, titleName, sender, temporaryStore }) {
     await assertNoTransfer();
     const record = session(id);
     if (!record.backup) throw new Error('Back up the original console save first.');
-    if (!Number.isSafeInteger(entryId) || entryId < 1) throw new Error('Choose a Save DB entry.');
+    const importing = Array.isArray(inputs) && inputs.length > 0;
+    if (importing ? entryId != null || inputs.length > 2 || inputs.some(file => typeof file !== 'string' || !path.isAbsolute(file))
+      : !Number.isSafeInteger(entryId) || entryId < 1) throw new Error('Choose one save to import or select a Save DB entry.');
     verifyBackup(id, record.backup);
     const { titleId: game, accountId } = record.backup;
     const settings = loadSettings();
     const replacement = await fsImpl.mkdtemp(path.join(record.root, 'replacement-'));
-    const input = path.join(replacement, 'community.zip'), workspace = path.join(replacement, 'workspace');
+    const input = path.join(replacement, 'community.zip'), extracted = path.join(replacement, 'workspace');
+    let workspace = extracted, decrypted;
     const platform = game.startsWith('PPSA') ? 'ps5' : 'ps4';
     record.prepared = null;
     try {
-      await downloadArchive(settings, game, entryId, input, signal);
-      await runZip(python, resourceRoot, workDir, 'extract-community', input, workspace, { signal });
+      if (importing) {
+        const localZip = inputs.length === 1 && /\.zip$/i.test(inputs[0]);
+        if (!localZip && inputs.some(file => /\.zip$/i.test(file))) throw new Error('Choose the ZIP by itself.');
+        let inspection;
+        try { inspection = await inspectInputs(inputs, { python, resourceRoot, workDir, signal }); }
+        catch (error) {
+          if (!localZip || signal?.aborted) throw error;
+        }
+        if (!inspection?.saveCount && localZip) {
+          await runZip(python, resourceRoot, workDir, 'extract-community', inputs[0], workspace, { signal });
+        } else {
+          if (inspection?.saveCount !== 1 || inspection.platform !== platform
+              || (!localZip && inspection.inputs.length !== (platform === 'ps4' ? 2 : 1))) {
+            throw new Error('Choose one encrypted save for the selected PS4 or PS5 game.');
+          }
+          // Decrypt first so we can check the save's own title ID before signing it.
+          decrypted = await runSaveJob({ ...settings, operation: 'decrypt', inputs: inspection.inputs, platform, titleId: game,
+            useRemoteOracle: true, retainDecryptedArchive: false, temporaryStore, python, resourceRoot, workDir, sender, signal, titleName });
+          workspace = decrypted.workspace;
+        }
+      } else {
+        await downloadArchive(settings, game, entryId, input, signal);
+        await runZip(python, resourceRoot, workDir, 'extract-community', input, workspace, { signal });
+      }
       const info = await workspaceInfo(workspace, undefined, titleName, signal);
       if (info.titleId !== game || info.platform !== platform || info.batchError || info.saves.length > 1) {
-        throw new Error('The community save metadata does not match the selected game or contains multiple saves.');
+        throw new Error('The save metadata does not match the selected game or contains multiple saves.');
       }
       const output = path.join(replacement, 'encrypted.zip');
       // Save DB provides decrypted files. Encrypting for the destination account
       // performs the resign in one job. The manifest holds the canonical account
       // ID; runSaveJob converts PS5 IDs to worker byte order exactly once.
-      await runSaveJob({ ...settings, operation: 'encrypt', platform, workspace, output, accountId,
+      await runSaveJob({ ...settings, operation: 'encrypt', platform, workspace, output, accountId, expectedTitleId: game,
         useCurrentAccount: false, targetTitleId: undefined, replacementKeystone: undefined,
-        useRemoteOracle: true, singleSaveOnly: true, python, resourceRoot, workDir, sender, signal, titleName });
+        useRemoteOracle: true, singleSaveOnly: true, temporaryStore, python, resourceRoot, workDir, sender, signal, titleName });
       const images = path.join(replacement, 'encrypted');
       await runZip(python, resourceRoot, workDir, 'extract', output, images, { signal });
       const image = await readEncryptedResult(images, platform, signal);
@@ -140,7 +190,8 @@ function createGuidedSaves({ storageRoot, loadSettings, assertNoTransfer, fsImpl
         externalImage: image.companion ? images : image.image };
       return { titleId: game, backupFolder: record.root };
     } finally {
-      await fsImpl.rm(workspace, { recursive: true, force: true }).catch(() => {});
+      if (decrypted?.temporaryId) await temporaryStore.release(decrypted.temporaryId).catch(() => {});
+      await fsImpl.rm(extracted, { recursive: true, force: true }).catch(() => {});
       await fsImpl.rm(input, { force: true }).catch(() => {});
       if (!record.prepared) await fsImpl.rm(replacement, { recursive: true, force: true }).catch(() => {});
     }
@@ -160,7 +211,8 @@ function createGuidedSaves({ storageRoot, loadSettings, assertNoTransfer, fsImpl
       externalImage: record.prepared.externalImage, externalAccountId: record.backup.accountId,
       titleId: record.backup.titleId, historyTitles: [record.backup.titleId] };
   }
-  return { begin, verifyBackup, prepare, uploadOptions, catalog: game => catalog(loadSettings(), game) };
+  return { begin, verifyBackup, prepare, uploadOptions, catalog: game => catalog(loadSettings(), game),
+    availableTitles: titles => availableTitles(loadSettings(), titles) };
 }
 
-module.exports = { createGuidedSaves, catalog, titleId };
+module.exports = { createGuidedSaves, catalog, availableTitles, titleId };

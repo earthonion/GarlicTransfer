@@ -1989,3 +1989,6 @@ body[data-layout="cmp"] .classic-library-tree.cmp-tree { display: none; }
 .guided-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 #guidedStatus { white-space: pre-wrap; overflow-wrap: anywhere; }
 #guidedPage { max-width: 850px; }
+
+.guided-game-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.guided-game-row > button:last-child { white-space: nowrap; }

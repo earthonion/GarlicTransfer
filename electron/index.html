@@ -90,7 +90,7 @@
       <section id="guidedPage" class="page" hidden>
         <div class="page-header">
           <h2>Guided Save</h2>
-          <p class="page-desc">Replace a save on your PS5 with a matching community save. Your original save is backed up first.</p>
+          <p class="page-desc">Replace a save on your PS5 with a community save or your own file. Your original save is backed up first.</p>
         </div>
         <div id="guidedAuth" class="card">
           <h3>Sign in to GarlicSaves</h3>
@@ -103,7 +103,7 @@
           <button id="guidedPair" class="btn-primary" type="button" disabled>Pair PS5</button>
         </div>
         <div id="guidedGames" class="card" hidden>
-          <h3>Games on your PS5</h3>
+          <div class="console-locator-heading"><h3>Games on your PS5</h3><button id="guidedShowAll" type="button">Show all games</button></div>
           <p id="guidedEmptyGames" class="card-hint" hidden>No saved games with a linked PSN account were found.</p>
           <div id="guidedGameList" class="guided-choices"></div>
         </div>
@@ -111,6 +111,7 @@
           <h3 id="guidedGameTitle">Community saves</h3>
           <p id="guidedEmptyMatches" class="card-hint" hidden>No community saves for this game ID.</p>
           <div id="guidedMatchList" class="guided-choices"></div>
+          <p id="guidedImportNotice" class="card-hint" hidden>Your selected local save will be processed by GarlicSaves and resigned for this PS5 user.</p>
           <p class="card-hint">Back up all original save files for this game, then prepare the replacement. The PS5 will restart after backup.</p>
           <button id="guidedBackup" class="btn-primary" type="button" disabled>Back up &amp; prepare replacement</button>
         </div>

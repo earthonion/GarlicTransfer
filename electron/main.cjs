@@ -1168,6 +1168,7 @@ ipcMain.handle('transfer:finish', () => {
 ipcMain.handle('transfer:upload', (_event, options) => startUpload(options));
 ipcMain.handle('guided:begin', (_event, hostId) => { requireTransferAvailable(); return guidedSaves.begin(hostId); });
 ipcMain.handle('guided:catalog', (_event, titleId) => guidedSaves.catalog(titleId));
+ipcMain.handle('guided:available-titles', (_event, titles) => guidedSaves.availableTitles(titles));
 ipcMain.handle('guided:backup', (_event, { id, selection }) => guidedSaves.verifyBackup(id, selection));
 ipcMain.handle('guided:upload', (_event, { id, options }) => startUpload(guidedSaves.uploadOptions(id, options)));
 

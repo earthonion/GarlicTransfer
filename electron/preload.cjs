@@ -74,8 +74,9 @@ contextBridge.exposeInMainWorld('saveTransfer', {
   pair: (options) => ipcRenderer.invoke('transfer:pair', options),
   guidedBegin: hostId => ipcRenderer.invoke('guided:begin', hostId),
   guidedCatalog: titleId => ipcRenderer.invoke('guided:catalog', titleId),
+  guidedAvailableTitles: titles => ipcRenderer.invoke('guided:available-titles', titles),
   guidedBackup: (id, selection) => ipcRenderer.invoke('guided:backup', { id, selection }),
-  guidedPrepare: (id, entryId) => ipcRenderer.invoke('guided:prepare', { id, entryId }),
+  guidedPrepare: (id, entryId, inputs) => ipcRenderer.invoke('guided:prepare', { id, entryId, inputs }),
   guidedUpload: (id, options) => ipcRenderer.invoke('guided:upload', { id, options }),
   onGuidedEvent: callback => {
     const listener = (_event, detail) => callback(detail);
