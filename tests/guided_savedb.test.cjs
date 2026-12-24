@@ -6,6 +6,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { createHash } = require('node:crypto');
 const { catalog, availableTitles, createGuidedSaves } = require('../electron/guided_savedb.cjs');
+const { makeSfo } = require('./fixtures/sfo.cjs');
 
 const game = 'PPSA12345', userId = 'aabbccdd', accountId = '0102030405060708', hostId = 'AABBCCDDEEFF';
 const settings = { serverUrl: 'https://example.test', workerKey: 'test-only', installationId: 'test-installation' };
@@ -62,22 +63,35 @@ test('fresh backup is required, original stays untouched, and upload is locked t
   assert.throws(() => guided.verifyBackup(session.id, { libraryEntryId, titleId: game, userId: '11223344' }), /does not match/);
   assert.equal(guided.verifyBackup(session.id, { libraryEntryId, titleId: game, userId }).fileCount, 1);
   let encrypted = false;
-  await guided.prepare({ id: session.id, entryId: 123 }, {
+  let slots = ['DATA', 'SECOND'], workerSlot;
+  const dependencies = {
     signal: new AbortController().signal,
-    runZip: async (_python, _resource, _cwd, _command, input, output) => { await fs.mkdir(output, { recursive: true }); },
-    workspaceInfo: async () => ({ titleId: game, platform: 'ps5', saves: [] }),
+    runZip: async (_python, _resource, _cwd, command, input, output) => {
+      await fs.mkdir(output, { recursive: true });
+      if (command === 'extract-community') {
+        for (const [index, slot] of slots.entries()) {
+          const system = path.join(output, `slot-${index}`, 'sce_sys');
+          await fs.mkdir(system, { recursive: true });
+          await fs.writeFile(path.join(system, 'param.sfo'), makeSfo(accountId, game, 0, slot));
+        }
+      } else {
+        await fs.copyFile(input, path.join(output, `sdimg_${await fs.readFile(input, 'utf8')}`));
+      }
+    },
     runSaveJob: async options => {
       assert.equal(options.accountId, accountId);
       assert.equal(options.operation, 'encrypt');
       assert.equal(options.singleSaveOnly, true);
-      await fs.writeFile(options.output, 'replacement'); encrypted = true;
+      await fs.writeFile(options.output, workerSlot || slots[Number(path.basename(options.workspace).slice(5))]);
+      encrypted = true;
     },
     readEncryptedResult: async directory => {
-      const image = path.join(directory, 'replacement');
-      await fs.writeFile(image, 'encrypted replacement');
-      return { image };
+      const [filename] = await fs.readdir(directory);
+      return { image: path.join(directory, filename) };
     },
-  });
+  };
+  const prepared = await guided.prepare({ id: session.id, entryId: 123 }, dependencies);
+  assert.equal(prepared.slotCount, 2);
   assert.equal(encrypted, true);
   assert.equal(await fs.readFile(original, 'utf8'), 'ORIGINAL SAVE');
   assert.throws(() => guided.uploadOptions(session.id, { hostId: '112233445566' }), /receiving PS5 changed/);
@@ -86,11 +100,17 @@ test('fresh backup is required, original stays untouched, and upload is locked t
   assert.equal(upload.externalAccountId, accountId);
   assert.equal(upload.titleId, game);
   assert.equal(upload.uploadKind, 'external');
-  assert.notEqual(upload.externalImage, original);
+  assert.deepEqual(upload.entryIds, [libraryEntryId]);
+  assert.deepEqual((await fs.readdir(upload.externalImage)).sort(), ['sdimg_DATA', 'sdimg_SECOND']);
+  workerSlot = 'OTHER';
+  await assert.rejects(guided.prepare({ id: session.id, entryId: 123 }, dependencies), /different save slot/);
+  assert.throws(() => guided.uploadOptions(session.id, { hostId }), /Prepare/);
+  slots = ['DATA', 'sdimg_data'];
+  await assert.rejects(guided.prepare({ id: session.id, entryId: 123 }, dependencies), /duplicate save slot names/);
+  assert.throws(() => guided.uploadOptions(session.id, { hostId }), /Prepare/);
 });
 
 for (const platform of ['ps5', 'ps4']) test(`guided ${platform} resigns decrypted community data for the destination with correct wire byte order`, async t => {
-  const { makeSfo } = require('./fixtures/sfo.cjs');
   const { SaveTemps } = require('../electron/save_temps.cjs');
   const { runZip, workspaceInfo, runSaveJob, readEncryptedResult } = require('../electron/save_editor.cjs');
   const resources = path.resolve(__dirname, '..');
@@ -99,13 +119,13 @@ for (const platform of ['ps5', 'ps4']) test(`guided ${platform} resigns decrypte
   const saveType = platform === 'ps5' ? 'savedata_prospero' : 'savedata';
   const sourceAccount = '1122334455667788';
   const targetAccount = '0123456789abcdef';
-  const expectedWireAccount = platform === 'ps5' ? 'efcdab8967452301' : targetAccount;
+  const expectedWireAccount = 'efcdab8967452301';
 
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'guided-resign-wire-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const workspace = path.join(root, 'community');
   await fs.mkdir(path.join(workspace, 'sce_sys'), { recursive: true });
-  await fs.writeFile(path.join(workspace, 'sce_sys', 'param.sfo'), makeSfo(sourceAccount, title));
+  await fs.writeFile(path.join(workspace, 'sce_sys', 'param.sfo'), makeSfo(sourceAccount, title, 0, 'DATA'));
   await fs.writeFile(path.join(workspace, 'data.bin'), 'synthetic community data');
   const input = path.join(root, 'community.zip');
   await runZip(python, resources, resources, 'pack', workspace, input);

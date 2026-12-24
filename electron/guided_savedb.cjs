@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs/promises');
+const { constants } = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { Readable, Transform } = require('node:stream');
@@ -9,6 +10,8 @@ const { fetchRemote } = require('./proxy.cjs');
 const { inspectInputs } = require('./save_platform.cjs');
 const { consoleProfilePath, consoleManifestPath } = require('./folder_paths.js');
 const { readManifestEntry, localSaveFile } = require('./download_layout.cjs');
+const { readSfoFile, readChivesFile, scanWorkspace } = require('./workspace_saves.cjs');
+const { saveFileName } = require('./save_names.cjs');
 
 const TITLE = /^(?:PPSA|CUSA)\d{5}$/;
 const MAX_ARCHIVE_BYTES = 520 * 1024 * 1024;
@@ -96,6 +99,44 @@ async function downloadArchive(settings, title, id, output, signal, fetchImpl = 
   if (!length || (size && length !== size)) throw new Error('Save DB archive download was incomplete.');
 }
 
+function slotKey(filename) {
+  return filename.toLowerCase().replace(/^sdimg_/, '');
+}
+
+async function replacementSlots(workspace, game, platform, signal) {
+  const scan = await scanWorkspace(workspace, undefined, undefined, signal);
+  if (scan.error) throw scan.error;
+  const slots = new Map();
+  if (!scan.candidates.length || scan.candidates.length !== scan.sfoCandidates.length) {
+    throw new Error('Each save slot needs its own sce_sys/param.sfo.');
+  }
+  for (const { root, sfo } of scan.candidates) {
+    const { titleId: slotTitle, saveDirectory } = await readSfoFile(sfo, scan.sfoInfo);
+    if (slotTitle !== game) throw new Error('The save metadata does not match the selected game.');
+    let filename = saveDirectory;
+    if (platform === 'ps5') {
+      try {
+        const metadata = await readChivesFile(scan, path.join(root, 'chives.json'));
+        if (metadata.title_id && metadata.title_id !== game) throw new Error('The save metadata does not match the selected game.');
+        filename = metadata.encrypted_name || filename;
+      } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    if (!saveFileName(filename) || !slotKey(filename) || (platform === 'ps4' && /\.bin$/i.test(filename))) {
+      throw new Error('The archive does not identify a valid save slot name.');
+    }
+    const key = slotKey(filename);
+    if (slots.has(key)) throw new Error('The archive contains duplicate save slot names.');
+    slots.set(key, root);
+  }
+  const roots = [...slots.values()];
+  for (const { filename } of scan.files) {
+    if (roots.filter(root => filename.startsWith(root + path.sep)).length !== 1) {
+      throw new Error('Keep each save slot in its own folder with its metadata and files.');
+    }
+  }
+  return slots;
+}
+
 function createGuidedSaves({ storageRoot, loadSettings, assertNoTransfer, fsImpl = fs }) {
   const sessions = new Map();
   function session(id) {
@@ -127,12 +168,17 @@ function createGuidedSaves({ storageRoot, loadSettings, assertNoTransfer, fsImpl
         || (selection.accountId && selection.accountId.toLowerCase() !== entry.accountId.toLowerCase())) {
       throw new Error('The downloaded backup does not match the chosen game and PS5 user.');
     }
-    const files = entry.files.map(file => localSaveFile(record.metadata, selection.libraryEntryId, file.file));
+    const files = entry.files.map(file => localSaveFile(record.metadata, selection.libraryEntryId, file.file)).sort();
     if (!files.length) throw new Error('The original save backup is missing.');
-    record.backup = { libraryEntryId: selection.libraryEntryId, titleId: game, userId: entry.userId, accountId: entry.accountId };
+    const previous = record.backup?.files;
+    if (previous && (previous.length !== files.length || previous.some((file, index) => file !== files[index]))) {
+      throw new Error('The original backup has changed. Back up the game again before uploading.');
+    }
+    record.backup = { libraryEntryId: selection.libraryEntryId, titleId: game, userId: entry.userId,
+      accountId: entry.accountId, files };
     return { fileCount: files.length, folder: record.root };
   }
-  async function prepare({ id, entryId, inputs }, { signal, python, resourceRoot, workDir, runZip, workspaceInfo, runSaveJob, readEncryptedResult, titleName, sender, temporaryStore }) {
+  async function prepare({ id, entryId, inputs }, { signal, python, resourceRoot, workDir, runZip, runSaveJob, readEncryptedResult, titleName, sender, temporaryStore }) {
     await assertNoTransfer();
     const record = session(id);
     if (!record.backup) throw new Error('Back up the original console save first.');
@@ -172,23 +218,28 @@ function createGuidedSaves({ storageRoot, loadSettings, assertNoTransfer, fsImpl
         await downloadArchive(settings, game, entryId, input, signal);
         await runZip(python, resourceRoot, workDir, 'extract-community', input, workspace, { signal });
       }
-      const info = await workspaceInfo(workspace, undefined, titleName, signal);
-      if (info.titleId !== game || info.platform !== platform || info.batchError || info.saves.length > 1) {
-        throw new Error('The save metadata does not match the selected game or contains multiple saves.');
-      }
-      const output = path.join(replacement, 'encrypted.zip');
-      // Save DB provides decrypted files. Encrypting for the destination account
-      // performs the resign in one job. The manifest holds the canonical account
-      // ID; runSaveJob converts PS5 IDs to worker byte order exactly once.
-      await runSaveJob({ ...settings, operation: 'encrypt', platform, workspace, output, accountId, expectedTitleId: game,
-        useCurrentAccount: false, targetTitleId: undefined, replacementKeystone: undefined,
-        useRemoteOracle: true, singleSaveOnly: true, temporaryStore, python, resourceRoot, workDir, sender, signal, titleName });
+      const slots = await replacementSlots(workspace, game, platform, signal);
       const images = path.join(replacement, 'encrypted');
-      await runZip(python, resourceRoot, workDir, 'extract', output, images, { signal });
-      const image = await readEncryptedResult(images, platform, signal);
+      await fsImpl.mkdir(images);
+      const output = path.join(replacement, 'encrypted.zip'), result = path.join(replacement, 'result');
+      for (const [slot, root] of slots) {
+        await runSaveJob({ ...settings, operation: 'encrypt', platform, workspace: root, output, accountId, expectedTitleId: game,
+          useCurrentAccount: false, targetTitleId: undefined, replacementKeystone: undefined,
+          useRemoteOracle: true, singleSaveOnly: true, temporaryStore, python, resourceRoot, workDir, sender, signal, titleName });
+        await runZip(python, resourceRoot, workDir, 'extract', output, result, { signal });
+        const { image, companion } = await readEncryptedResult(result, platform, signal);
+        if (slotKey(path.basename(image)) !== slot) throw new Error('GarlicSaves returned a different save slot.');
+        for (const file of [image, companion].filter(Boolean)) {
+          const filename = path.basename(file);
+          if (!saveFileName(filename)) throw new Error('GarlicSaves returned an invalid save filename.');
+          await fsImpl.copyFile(file, path.join(images, filename), constants.COPYFILE_EXCL);
+        }
+        await fsImpl.rm(result, { recursive: true, force: true });
+        await fsImpl.unlink(output);
+      }
       record.prepared = { entryId, accountId, titleId: game, userId: record.backup.userId,
-        externalImage: image.companion ? images : image.image };
-      return { titleId: game, backupFolder: record.root };
+        externalImage: images };
+      return { titleId: game, backupFolder: record.root, slotCount: slots.size };
     } finally {
       if (decrypted?.temporaryId) await temporaryStore.release(decrypted.temporaryId).catch(() => {});
       await fsImpl.rm(extracted, { recursive: true, force: true }).catch(() => {});
@@ -207,7 +258,7 @@ function createGuidedSaves({ storageRoot, loadSettings, assertNoTransfer, fsImpl
     }
     return { ...options, useRemoteOracle: true, consoleManifest: true, profileRoot: record.root,
       libraryRoot: record.root, metadata: record.metadata, output: record.output, assets: record.assets,
-      storage: false, userId: record.backup.userId, userName: 'user', entryIds: [], uploadKind: 'external',
+      storage: false, userId: record.backup.userId, userName: 'user', entryIds: [record.backup.libraryEntryId], uploadKind: 'external',
       externalImage: record.prepared.externalImage, externalAccountId: record.backup.accountId,
       titleId: record.backup.titleId, historyTitles: [record.backup.titleId] };
   }

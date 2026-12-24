@@ -498,6 +498,7 @@ def data_server(listener, oracle_host, oracle_port):
                 serve_data(client, oracle_host, oracle_port)
             except Exception as exc:
                 print(f"[data] connection ended: {type(exc).__name__}: {exc}", flush=True)
+        print("[data] connection closed", flush=True)
 
 
 def serve_data(client, oracle_host, oracle_port):

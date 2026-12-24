@@ -1,6 +1,7 @@
 // Function = Build Test SFO
-function makeSfo(accountId, titleId = 'PPSA24003', padding = 0) {
+function makeSfo(accountId, titleId = 'PPSA24003', padding = 0, saveDirectory = '') {
   const fields = [['TITLE_ID', Buffer.from(`${titleId}\0`), 0x0204]];
+  if (saveDirectory) fields.push(['SAVEDATA_DIRECTORY', Buffer.from(`${saveDirectory}\0`), 0x0204]);
   if (padding) fields.push(['PADDING', Buffer.alloc(padding), 0x0004]);
   const account = Buffer.alloc(8);
   account.writeBigUInt64LE(BigInt(`0x${accountId}`));

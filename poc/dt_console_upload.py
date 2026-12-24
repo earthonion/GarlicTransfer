@@ -109,6 +109,34 @@ def external_group(image_path, title_id, account_id):
             "files": [(item, save_suffix(item.name)) for item in images]}
 
 
+def group_slots(group):
+    from poc.dt_storage import ps4_companion_pairs
+    files = {suffix: source for source, suffix in group["files"]}
+    if group["saveType"] == "savedata":
+        companions = ps4_companion_pairs(group["files"])
+    else:
+        companions = dict.fromkeys(files)
+    slots = {}
+    for image, companion in companions.items():
+        suffix = PurePosixPath(image.casefold())
+        key = suffix.with_name(suffix.name.removeprefix("sdimg_")).as_posix()
+        if key in slots:
+            raise ValueError("The save contains ambiguous slot names.")
+        slots[key] = [(files[name], name) for name in (image, companion) if name is not None]
+    return slots
+
+
+def replace_slots(original, replacement):
+    if original["accountId"] != replacement["accountId"] or original["titleId"] != replacement["titleId"]:
+        raise ValueError("The replacement and backup must be for the same account and game.")
+    slots = group_slots(original)
+    for key, files in group_slots(replacement).items():
+        if key in slots:
+            files = [(source, suffix) for (source, _), (_, suffix) in zip(files, slots[key], strict=True)]
+        slots[key] = files
+    return {**original, "files": [file for files in slots.values() for file in files]}
+
+
 # Times of a GFP5 file record, as the PS5 sends them (seconds since 1970,
 # read from real downloads): 0xC0 access, 0xD0 modification, 0xE0 change,
 # 0xF8 creation. Left at zero, the PS5 shows the save as 1/1/1970 00:00.
@@ -213,9 +241,13 @@ def create_console_metadata(output, user_id, assets, console_manifest, entry_ids
     elif storage_entries:
         raise ValueError("Choose the shared save storage folder.")
     elif external_image is not None:
+        replacement = external_group(external_image, title_id, external_account_id)
+        if len(entry_ids) > 1:
+            raise ValueError("Choose one backup for the replacement saves.")
         if entry_ids:
-            raise ValueError("Select an external save separately from library saves.")
-        groups = [external_group(external_image, title_id, external_account_id)]
+            original, = console_groups(console_manifest, entry_ids)
+            replacement = replace_slots(original, replacement)
+        groups = [replacement]
     else:
         if not entry_ids:
             raise ValueError("Select at least one completed save to upload.")

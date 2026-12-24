@@ -59,6 +59,18 @@ async function fixture(t, layout = 'cmp') {
   return f;
 }
 
+test('the status banner stops waiting after the upload cancellation event', async t => {
+  const f = await fixture(t, 'classic');
+  const banner = f.el('gtmodStatus');
+  const stage = banner.querySelector('.gtm-stage');
+  f.emit({ type: 'status', message: 'Save data sent. Waiting for the console to disconnect.' });
+  await until(() => banner.dataset.state === 'active' && stage.textContent.includes('Waiting for the console'));
+  f.emit({ type: 'canceled', message: 'Transfer cancelled.' });
+  await until(() => banner.dataset.state === 'canceled');
+  assert.equal(stage.textContent, 'Transfer cancelled.');
+  assert.equal(banner.dataset.mode, 'determinate');
+});
+
 for (const layout of ['cmp', 'classic']) {
   test(`${layout} updates one large-file log row and copies the current bytes with interleaved logs`, async t => {
     const f = await fixture(t, layout);

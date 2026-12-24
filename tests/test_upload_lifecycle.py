@@ -25,7 +25,7 @@ class UploadLifecycleTests(unittest.TestCase):
         source = Path(__file__).resolve().parent.parent.joinpath("electron", "main.cjs").read_text()
         reboot = source.index("session.rebootRequested = true")
         authenticated = source.index("session.rebootAuthenticated = true", reboot)
-        closed = source.index("session.rebootAuthenticated && line.includes('[cmd] session ended:')", authenticated)
+        closed = source.index("session.rebootAuthenticated && (commandClosed || line.includes('[cmd] session ended:'))", authenticated)
         self.assertLess(reboot, authenticated)
         self.assertLess(authenticated, closed)
         self.assertIn("!session.rebootRequested", source[reboot:closed])

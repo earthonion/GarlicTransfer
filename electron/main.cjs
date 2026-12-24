@@ -832,12 +832,14 @@ function startUpload(options) {
           session.transferFinished = true;
           send('status', { step: 3, message: 'Save data sent. Waiting for the console to disconnect.' });
         }
+        const commandClosed = line.startsWith('[tcp] waiting for the next command connection on ');
         if (line.startsWith('[tcp] connection from ')) session.commandWaiting = false;
-        if (line.startsWith('[tcp] waiting for the next command connection on ')) session.commandWaiting = true;
+        if (commandClosed) session.commandWaiting = true;
         if (line.startsWith('[data] connection from ')) session.dataClosed = false;
-        if (line === '[data] session ended: connection closed after 0/24 bytes'
+        if (line === '[data] connection closed' || line === '[data] session ended: connection closed after 0/24 bytes'
             || command === '[data] response complete cmd=0xb3') session.dataClosed = true;
-        if (line.toLowerCase().includes('response complete cmd=0xb0')) {
+        // The PS5 can send B0/93 as a handshake before it acknowledges the upload.
+        if (session.transferFinished && command === '[cmd] response complete cmd=0xb0') {
           session.rebootRequested = true;
           send('status', { step: 3, message: 'Reboot requested. Waiting for the console to reconnect for reboot authentication.' });
         }
@@ -851,7 +853,7 @@ function startUpload(options) {
           stopActive();
           return;
         }
-        if (session.rebootAuthenticated && line.includes('[cmd] session ended:')) {
+        if (session.rebootAuthenticated && (commandClosed || line.includes('[cmd] session ended:'))) {
           session.completed = true;
           send('done', { message: 'Save upload and reboot authentication completed.' });
           stopActive();
@@ -1424,6 +1426,7 @@ ipcMain.handle('transfer:power', () => {
 ipcMain.handle('transfer:cancel', () => {
   stopActive();
   transferWatch.end('stopped', 'Transfer stopped.');
+  send('canceled', { message: 'Transfer cancelled.' });
 });
 ipcMain.handle('history:list', () => transferHistory.list());
 ipcMain.handle('history:clear', () => {

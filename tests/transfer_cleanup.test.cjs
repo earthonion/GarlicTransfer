@@ -244,8 +244,33 @@ async function uploadCompletionFixture(t) {
   const stage = uploadStage(f);
   f.children[0].emit('close', 0); await tick();
   const source = f.children[1];
-  return { source, stage, timers, messages, log: (...lines) => source.stdout.emit('data', Buffer.from(lines.join('\n') + '\n')) };
+  return { source, stage, timers, messages, cancel: f.handlers.get('transfer:cancel'),
+    log: (...lines) => source.stdout.emit('data', Buffer.from(lines.join('\n') + '\n')) };
 }
+
+test('an upload still completes when the console exchanges B0 and 93 before acknowledging the save', async t => {
+  const f = await uploadCompletionFixture(t);
+  f.log('[cmd] response complete cmd=0xb0', '[tcp] waiting for the next command connection on 1004',
+    '[tcp] connection from console', '[cmd] response complete cmd=0x93', '[data] connection from console',
+    '[cmd] response complete cmd=0xb3', '[cmd] response complete cmd=0x94');
+  assert.equal(f.messages.filter(event => event.type === 'done').length, 1);
+  assert.equal(f.source.killed, true);
+  f.source.emit('close', 0); await cleaned(f.stage);
+});
+
+test('Cancel emits a terminal event and clears the acknowledged upload timer', async t => {
+  const f = await uploadCompletionFixture(t);
+  f.log('[cmd] response complete cmd=0xb3', '[tcp] waiting for the next command connection on 1004',
+    '[data] connection closed');
+  assert.equal(f.timers.size, 1);
+  f.cancel();
+  assert.equal(f.timers.size, 0);
+  assert.equal(f.source.killed, true);
+  f.log('[cmd] response complete cmd=0x94');
+  f.source.emit('close', 0); await cleaned(f.stage);
+  assert.equal(f.messages.filter(event => event.type === 'done').length, 0);
+  assert.equal(f.messages.filter(event => event.type === 'canceled').length, 1);
+});
 
 test('acknowledged upload finishes when both channels close without an explicit disconnect', async t => {
   const f = await uploadCompletionFixture(t);

@@ -70,7 +70,10 @@ function readSfo(bytes) {
     titleId = title.value.subarray(0, 9).toString('latin1');
     if (!/^(?:PPSA|CUSA)\d{5}$/.test(titleId)) invalid();
   }
-  return { accountId: account.value.readBigUInt64LE().toString(16).padStart(16, '0'), titleId };
+  const identity = { accountId: account.value.readBigUInt64LE().toString(16).padStart(16, '0'), titleId };
+  const directory = fields.get('SAVEDATA_DIRECTORY');
+  if (directory?.format === 0x0204) identity.saveDirectory = directory.value.toString('utf8').replace(/\0+$/, '');
+  return identity;
 }
 
 // Function = Read Metadata

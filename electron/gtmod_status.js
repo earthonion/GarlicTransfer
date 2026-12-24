@@ -296,6 +296,12 @@
           finish('done', event.metadataOnly ? 'Save list ready' : String(event.message || 'Finished'), 'transfer');
           transferOp = null;
           break;
+        case 'canceled':
+          delete box.dataset.attention;
+          upload = null;
+          finish('canceled', String(event.message || 'Transfer canceled'), 'transfer');
+          transferOp = null;
+          break;
         case 'error':
           delete box.dataset.attention;
           upload = null;

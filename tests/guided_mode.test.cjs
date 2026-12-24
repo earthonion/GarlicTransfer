@@ -33,7 +33,7 @@ test('guided page only enables PS5 upload after a verified backup and prepared r
     guidedAvailableTitles: async titles => { assert.deepEqual(titles, [selected.title, unmatched.title]); return { titles: [selected.title] }; },
     guidedCatalog: async title => { assert.equal(title, selected.title); return [{ id: 7, title: 'Community', description: 'Example', score: 1 }]; },
     guidedBackup: async (_id, data) => { assert.equal(data.libraryEntryId, 100); events.push('verified'); },
-    guidedPrepare: async (_id, entryId) => { assert.equal(entryId, 7); events.push('prepared'); },
+    guidedPrepare: async (_id, entryId) => { assert.equal(entryId, 7); events.push('prepared'); return { slotCount: 1 }; },
   };
   const actions = {
     authorized: () => true, busy: () => false, consoles: () => [],
@@ -81,7 +81,7 @@ test('a game without a community match can import a user-selected file', async (
     guidedBegin: async () => ({ id: 'local-source' }),
     guidedAvailableTitles: async () => ({ titles: [] }),
     guidedBackup: async () => {},
-    guidedPrepare: async (...args) => { prepared = args; },
+    guidedPrepare: async (...args) => { prepared = args; return { slotCount: 1 }; },
   }, actions: {
     authorized: () => true, busy: () => false, consoles: () => [],
     target: () => ({ hostId: 'AABBCCDDEEFF', pairing: 'paired' }),

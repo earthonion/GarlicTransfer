@@ -182,16 +182,17 @@
       phase = 'preparing'; message = choice.inputs ? 'Verifying and resigning your imported save…'
         : 'Downloading and resigning the community save for your PS5 account…'; render();
       try {
-        await api.guidedPrepare(session.id, choice.id, choice.inputs);
+        const prepared = await api.guidedPrepare(session.id, choice.id, choice.inputs);
         if (phase !== 'preparing') return;
-        phase = 'ready'; message = 'Your original backup is safe. The replacement is signed for your selected PS5 account and ready to upload.';
+        const count = prepared.slotCount;
+        phase = 'ready'; message = `${count} save ${count === 1 ? 'slot' : 'slots'} ready for your PS5 account. Other slots will be restored from your backup.`;
         render();
       } catch (error) { fail(error); }
     }
 
     async function upload() {
       if (phase !== 'ready' || actions.busy()) return;
-      if (!await actions.confirm('All original save files for this game have been backed up. Continue with the replacement? The PS5 may require deleting the existing saved data for this game before importing.')) return;
+      if (!await actions.confirm('The upload includes the replacement slots and keeps the other slots from your backup. Continue? The PS5 may require deleting the existing saved data for this game before importing.')) return;
       if (phase !== 'ready' || actions.busy()) return;
       phase = 'uploading'; message = 'Follow the on-screen PS5 upload instructions…'; render();
       try { await actions.upload(session.id); } catch (error) { fail(error); }
@@ -218,7 +219,7 @@
       else if (event.type === 'done' && phase === 'uploading') {
         phase = 'complete'; message = 'Replacement sent to your PS5. Keep your original backup.'; render();
       }
-      if ((event.type === 'error' || event.type === 'status' && event.message === 'Transfer stopped.') && (running() || ['games', 'catalog', 'matches'].includes(phase))) fail(event.message);
+      if ((event.type === 'error' || event.type === 'canceled' || event.type === 'status' && event.message === 'Transfer stopped.') && (running() || ['games', 'catalog', 'matches'].includes(phase))) fail(event.message);
     }
 
     async function reset() {

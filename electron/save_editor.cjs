@@ -408,8 +408,8 @@ function apiHeaders(workerKey, jobToken = '') {
 }
 
 // Function = Worker Account
-function workerAccountId(accountId, platform) {
-  return platform === 'ps5' ? Buffer.from(accountId, 'hex').reverse().toString('hex') : accountId;
+function sfoAccountId(accountId) {
+  return Buffer.from(accountId, 'hex').reverse().toString('hex');
 }
 
 async function postMultipart({ serverUrl, workerKey, proxyUrl, operation, accountId, inputs, platform, signal, uploadIds = [] }) {
@@ -748,7 +748,7 @@ async function runBatchSaveJob(options, saves, temporary, temps, emit) {
       emit('status', { message: `Encrypting batch ${index + 1} of ${groups.length} (${group.saves.length} saves)…` });
       const id = await withRemoteDeadline({ signal, timeoutMs: options.timeoutMs ?? 3600000, operation: 'encrypt' }, async remoteSignal => {
         const created = await createRemoteJob({ ...options, operation: 'encrypt', platform: 'ps5',
-          accountId: workerAccountId(group.owner, 'ps5'), inputs: [input], signal: remoteSignal, onUploadProgress: gtmodProgress(emit, 'upload') });
+          accountId: sfoAccountId(group.owner), inputs: [input], signal: remoteSignal, onUploadProgress: gtmodProgress(emit, 'upload') });
         if (!created.job_id) throw new Error('GarlicSaves did not return a job ID. Check the dashboard before retrying.');
         emit('job', { jobId: created.job_id, operation: 'encrypt' });
         await pollHostedJob(options, created, 'encrypt', remoteSignal, emit);
@@ -937,7 +937,9 @@ async function runSaveJob(options, trustedInspection) {
       emit('status', { message: 'Connecting to the local PS5 save helper…' });
       await waitForSave(ensureLocalWorker(localHost), signal);
       checkCanceled(signal);
-      const params = operation === 'decrypt' ? { include_sce_sys: true } : { account_id: workerAccountId(accountId, platform) };
+      // The local PS4 worker converts the canonical account ID itself.
+      const params = operation === 'decrypt' ? { include_sce_sys: true }
+        : { account_id: platform === 'ps4' ? accountId : sfoAccountId(accountId) };
       if (options.batchSaveName) params.savename = options.batchSaveName;
       if (targetTitleId) params.target_title_id = targetTitleId;
       const completed = await runLocalWorkerJob({
@@ -958,7 +960,7 @@ async function runSaveJob(options, trustedInspection) {
         emit('status', { message: `Uploading ${operation === 'decrypt' ? 'encrypted save' : 'save files'}…` });
         const created = await createRemoteJob({
           serverUrl, workerKey, proxyUrl: options.proxyUrl, operation,
-          accountId: operation === 'decrypt' ? '' : workerAccountId(accountId, platform),
+          accountId: operation === 'decrypt' ? '' : sfoAccountId(accountId),
           inputs: uploadInputs, platform, signal: remoteSignal, onUploadProgress: gtmodProgress(emit, 'upload'),
         });
         jobId = created.job_id;
@@ -1263,7 +1265,7 @@ function registerSaveEditor({ guidedSaves, ipcMain, app, dialog, shell, python, 
 
   if (guidedSaves) ipcMain.handle('guided:prepare', (event, options) => saveOperation(event, signal =>
     guidedSaves.prepare(options, {
-      signal, python, resourceRoot, workDir, runZip, workspaceInfo, runSaveJob, readEncryptedResult, titleName, temporaryStore,
+      signal, python, resourceRoot, workDir, runZip, runSaveJob, readEncryptedResult, titleName, temporaryStore,
       sender: {
         isDestroyed: () => event.sender.isDestroyed(),
         send(channel, detail) { event.sender.send(channel === 'save-editor:event' ? 'guided:event' : channel, detail); },
