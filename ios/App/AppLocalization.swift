@@ -56,6 +56,7 @@ enum AppLocalization {
         "Uploading chunks {0} of {1}…",
         "Submitting batch of {0} saves…",
         "GarlicSaves rate limit, waiting {0} seconds…",
+        "GarlicSaves limit reached. Your saves are kept. Try again in {0} min.",
         "Imported {0} save(s) for {1}. Tap Start / resume queue.",
         "Imported {0} encrypted saves.",
         "Downloaded {0} game entries. Select more saves or finish the session.",
@@ -98,6 +99,14 @@ enum AppLocalization {
     static func message(_ original: String, language: String) -> String {
         displayCopy(translatedMessage(original, language: language))
     }
+    // Only these fixed failure reasons are translated inside a status.
+    // Filenames, user input and arbitrary service responses remain literal.
+    private static let localFailures: Set<String> = [
+        "The public download has changed. Move its copy in Files first.",
+        "Choose a nonempty file or ZIP up to 1 GiB.",
+        "Duplicate queue entry identifiers.",
+        "Accepted job receipt found without its queue."
+    ]
     static func translatedMessage(_ original: String, language: String) -> String {
         guard let bundle = bundle(language) else { return original }
         let exact = bundle.localizedString(forKey: original, value: original, table: nil)
@@ -117,7 +126,13 @@ enum AppLocalization {
                    let capture = Range(match.range(at: index + 1), in: original) {
                     let value = String(original[capture])
                     let operation = !key.hasPrefix("{0} · ") && ["decrypt", "encrypt", "resign"].contains(value.lowercased())
-                    result += operation ? bundle.localizedString(forKey: value.capitalized, value: value, table: nil) : value
+                    if operation {
+                        result += bundle.localizedString(forKey: value.capitalized, value: value, table: nil)
+                    } else if (key == "Import failed: {0}" || key == "Delete failed: {0}" || key == "Cannot read queue: {0}"), localFailures.contains(value) {
+                        result += bundle.localizedString(forKey: value, value: value, table: nil)
+                    } else {
+                        result += value
+                    }
                 } else { result += String(rest[open...close]) }
                 rest = rest[rest.index(after: close)...]
             }

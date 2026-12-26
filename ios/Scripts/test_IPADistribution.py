@@ -84,6 +84,20 @@ class DistributionTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.validate()
 
+    def test_empty_executable_rejected(self):
+        self.info["CFBundleExecutable"] = "Empty"
+        self.write([("Payload/App.app/Empty", b"")])
+        with self.assertRaisesRegex(ValueError, "executable"):
+            self.validate()
+
+    def test_directory_cannot_be_executable(self):
+        self.info["CFBundleExecutable"] = "Folder"
+        folder = zipfile.ZipInfo("Payload/App.app/Folder")
+        folder.external_attr = (stat.S_IFDIR | 0o755) << 16
+        self.write([(folder, b"data")])
+        with self.assertRaisesRegex(ValueError, "executable"):
+            self.validate()
+
     def test_wrong_build_rejected(self):
         self.info["CFBundleVersion"] = "276"
         self.write()

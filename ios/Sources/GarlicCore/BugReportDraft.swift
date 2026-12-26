@@ -34,7 +34,7 @@ public struct BugReportDraft:Sendable {
         var components=URLComponents()
         components.scheme="https"
         components.host="github.com"
-        components.path="/jxz4y/GarlicTransfer-iOS/issues/new"
+        components.path="/earthonion/GarlicTransfer/issues/new"
         var items=[URLQueryItem(name:"template",value:"bug_report.md"),URLQueryItem(name:"title",value:"[Bug] ")]
         if let body {items.append(URLQueryItem(name:"body",value:body))}
         components.queryItems=items

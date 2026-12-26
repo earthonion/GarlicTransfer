@@ -999,7 +999,6 @@
 "Find a font" = "查找字体";
 "Standalone iOS development" = "独立 iOS 开发";
 "Original project and contributors" = "原始项目及贡献者";
-"Release distribution inspiration" = "发布分发灵感";
 "Original GarlicTransfer icon · earthonion and contributors" = "原始 GarlicTransfer 图标 · earthonion 及贡献者";
 "EBT community skin · Native layout inspiration" = "EBT 社区皮肤 · 原生布局灵感";
 "Sony, PlayStation and PS5 are trademarks of their respective owners. This is an unofficial project." = "Sony、PlayStation 和 PS5 是各自所有者的商标。\n本项目为非官方项目。";
@@ -1792,10 +1791,8 @@
 "No original PS5 backups" = "没有原始 PS5 备份";
 "Build %lld" = "构建 %lld";
 
-"jxz4y repository" = "jxz4y 仓库";
 "earthonion repository" = "earthonion 仓库";
 
-"jxz4y repository (Recommended)" = "jxz4y 仓库（推荐）";
 
 "Recheck GitHub access" = "重新验证 GitHub 访问权限";
 "Manage your GitHub token in Settings → Updates." = "在设置 → 更新中管理 GitHub 令牌。";
@@ -1814,3 +1811,12 @@
 "Live account API" = "实时账户 API";
 "The live API test reads the authorized account only." = "API 测试仅读取已授权的账户。";
 "Free queue" = "免费队列";
+
+// Saves kept in Files.
+"The public download has changed. Move its copy in Files first." = "下载文件已更改。请先在“文件”中移走副本。";
+"Duplicate queue entry identifiers." = "队列中存在重复的条目标识符。";
+"Accepted job receipt found without its queue." = "找到了已接受任务的回执，但缺少对应队列。";
+"GarlicSaves limit reached. Your saves are kept. Try again in {0} min." = "已达到 GarlicSaves 限额。你的存档已保留。请在 {0} 分钟后重试。";
+"Release distribution inspiration" = "发布分发灵感";
+"Choose a nonempty file or ZIP up to 1 GiB." = "请选择非空文件或 ZIP，最大 1 GiB。";
+"GarlicTransfer" = "GarlicTransfer";

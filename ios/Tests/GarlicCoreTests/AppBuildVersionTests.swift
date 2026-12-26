@@ -2,6 +2,23 @@ import XCTest
 @testable import GarlicCore
 
 final class AppBuildVersionTests:XCTestCase {
+    func testProjectReleaseNamesItsBuild() throws {
+        XCTAssertEqual(AppBuildVersion(release:"0.6.4")?.build,6040)
+        XCTAssertNil(AppBuildVersion(release:"0.6"))
+        XCTAssertNil(AppBuildVersion(release:"0.06.4"))
+        let digest="sha256:"+String(repeating:"a",count:64)
+        func release(_ version:String,_ name:String,draft:Bool=false,digest:String)->[String:Any] {
+            ["tag_name":"v"+version,"draft":draft,"prerelease":false,"name":version,"body":"","assets":[["id":7,"name":name,"state":"uploaded","digest":digest,"size":900]]]
+        }
+        let list=[release("0.6.5","GarlicTransfer-iOS-0.6.5.ipa",draft:true,digest:digest),release("0.6.4","GarlicTransfer-iOS-0.6.4.ipa",digest:digest),
+                  release("0.6.6","another.ipa",digest:digest),release("0.6.7","GarlicTransfer-iOS-0.6.7.ipa",digest:"md5:1"),release("0.6.3","GarlicTransfer-iOS-0.6.3.ipa",digest:digest)]
+        let latest=try XCTUnwrap(AppUpdateCheck.latestProjectBuild(JSONSerialization.data(withJSONObject:list)))
+        XCTAssertEqual(latest.version,AppBuildVersion(version:"0.6.4",build:6040))
+        XCTAssertEqual(latest.downloadURL.path,"/earthonion/GarlicTransfer/releases/download/v0.6.4/GarlicTransfer-iOS-0.6.4.ipa")
+        XCTAssertEqual(InstalledReleaseStatus.resolve(installed:AppBuildVersion(version:"0.4.31",build:590),latest:latest),.outdated)
+        XCTAssertEqual(InstalledReleaseStatus.resolve(installed:latest.version,latest:latest),.current)
+    }
+
     func testNumericVersionAndBuildOrder()throws {
         let old=try XCTUnwrap(AppBuildVersion(version:"0.4.9",build:20))
         let newer=try XCTUnwrap(AppBuildVersion(version:"0.4.10",build:21))

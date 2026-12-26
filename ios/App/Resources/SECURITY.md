@@ -26,4 +26,4 @@ Private vulnerability reporting or another private contact route must be confirm
 
 ## Release security
 
-See the [public release checklist](PUBLIC_RELEASE_CHECKLIST.md) for the remaining release security requirements.
+Releases are built by the repository's own workflow and signed ad hoc: no signing key is stored in the project. GitHub gives the SHA-256 of each file, which the app checks before an update.

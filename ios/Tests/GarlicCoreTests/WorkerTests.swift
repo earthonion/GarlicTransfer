@@ -51,7 +51,19 @@ final class WorkerTests: XCTestCase {
         XCTAssertEqual(try RetryPolicy.activeWait(until:eligible,deadline:deadline,now:now.addingTimeInterval(301)),0)
         let huge=RetryPolicy.delay(attempt:0,retryAfter:String(repeating:"9",count:500),now:now)
         XCTAssertTrue(huge.isFinite)
+        XCTAssertEqual(huge,RetryPolicy.maxServerRetryAfter)
         XCTAssertThrowsError(try RetryPolicy.activeWait(until:now.addingTimeInterval(huge),deadline:deadline,now:now))
+    }
+    func testServerRetryHeaderIsBounded() {
+        let now=Date(timeIntervalSince1970:0)
+        XCTAssertEqual(RetryPolicy.maxServerRetryAfter,86400)
+        XCTAssertEqual(RetryPolicy.delay(attempt:0,retryAfter:"60",now:now),60)
+        XCTAssertEqual(RetryPolicy.delay(attempt:0,retryAfter:"86400",now:now),86400)
+        XCTAssertEqual(RetryPolicy.delay(attempt:0,retryAfter:"2592000",now:now),RetryPolicy.maxServerRetryAfter)
+        XCTAssertEqual(RetryPolicy.delay(attempt:0,retryAfter:"1798360837",now:now),RetryPolicy.maxServerRetryAfter)
+        XCTAssertEqual(RetryPolicy.delay(attempt:0,retryAfter:String(repeating:"9",count:500),now:now),RetryPolicy.maxServerRetryAfter)
+        XCTAssertEqual(RetryPolicy.delay(attempt:0,retryAfter:"Thu, 02 Jan 2031 00:00:00 GMT",now:now),RetryPolicy.maxServerRetryAfter)
+        XCTAssertEqual(RetryPolicy.delay(attempt:0,retryAfter:"soon",now:now),1)
     }
     func testWorkerResultLimitChecksReportedAndActualBytes() {
         let limit=Int64(1024*1024*1024)

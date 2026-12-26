@@ -4,7 +4,7 @@ Last reviewed: December 7, 2026
 
 ## About GarlicTransfer iOS
 
-GarlicTransfer iOS is an unofficial, open-source iPhone and iPad port maintained by jxz4y. It is not an official Sony or PlayStation product. The standalone port is pending upstream review.
+GarlicTransfer iOS is an unofficial, open-source iPhone and iPad port, started by jxzvyy (formerly jxz4y) and maintained with GarlicTransfer. It is not an official Sony or PlayStation product.
 
 These terms describe use of the distributed client and its support channels. The software is licensed under GPL-3.0. Nothing in these terms limits your rights under that license, including lawful copying, modification and redistribution.
 
@@ -30,7 +30,7 @@ Review the provider's current terms and final checkout price before paying. Cont
 
 Read the [Privacy Policy](PRIVACY.md) to understand local storage and external data sharing. Privacy Mode is a display setting, not encryption. Keep credentials and exported backups private.
 
-Contact the iOS maintainer through the [project repository](https://github.com/jxz4y/GarlicTransfer-iOS). Ask for a private channel before sharing sensitive information. Do not include personal data or save files in public issues. See the [Security Policy](SECURITY.md) for vulnerability reporting.
+Contact the iOS maintainer through the [project repository](https://github.com/earthonion/GarlicTransfer). Ask for a private channel before sharing sensitive information. Do not include personal data or save files in public issues. See the [Security Policy](SECURITY.md) for vulnerability reporting.
 
 ## Warranty and liability
 

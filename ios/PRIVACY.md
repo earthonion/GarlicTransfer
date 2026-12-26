@@ -98,6 +98,6 @@ GarlicTransfer is a general-purpose console utility and is not designed specific
 
 For data held by GarlicSaves, GitHub or another service, use that provider's account or support channel for save, account, retention, billing and deletion requests. The iOS maintainer cannot promise deletion from another service.
 
-For questions about the iOS client, contact the maintainer through the [project repository](https://github.com/jxz4y/GarlicTransfer-iOS) and ask for a private channel without including personal information. The public issue tracker is not a confidential deletion request channel. See the [Security Policy](SECURITY.md) for reporting vulnerabilities.
+For questions about the iOS client, contact the maintainer through the [project repository](https://github.com/earthonion/GarlicTransfer) and ask for a private channel without including personal information. The public issue tracker is not a confidential deletion request channel. See the [Security Policy](SECURITY.md) for reporting vulnerabilities.
 
 Material changes to this policy should be documented with the affected release.

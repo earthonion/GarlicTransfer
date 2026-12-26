@@ -153,7 +153,7 @@ import Darwin
         var components = URLComponents()
         components.scheme = "https"
         components.host = "github.com"
-        components.path = "/jxz4y/GarlicTransfer-iOS/issues/new"
+        components.path = "/earthonion/GarlicTransfer/issues/new"
         components.queryItems = [
             URLQueryItem(name: "template", value: bug ? "bug_report.md" : "feedback.md"),
             URLQueryItem(name: "title", value: bug ? "[Bug] " : "[Feedback] "),

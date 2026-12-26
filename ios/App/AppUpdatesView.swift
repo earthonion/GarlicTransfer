@@ -14,7 +14,7 @@ enum AppBuild {
     }()
     static var distributionLabel:String {
         switch distribution {
-        case .standalone:return "jxz4y repository"
+        case .standalone:return "GarlicTransfer"
         case .upstream:return "earthonion repository"
         case .unknown:return "Unknown distribution"
         }
@@ -1050,7 +1050,7 @@ private enum PublicPromotionJournal {
                 .onTapGesture(count:7) {monitor.unlockDeveloperUpdates()}
             if let latest=monitor.latest {
                 Divider()
-                versionRow(LocalizedStringKey(showsStandaloneOffer ? "Available standalone version" : "Latest version"),version:latest.version,distribution:LocalizedStringKey(AppBuild.distribution == .upstream && installedStatus == .standaloneAvailable ? "jxz4y repository (Recommended)" : "jxz4y repository"))
+                versionRow(LocalizedStringKey(showsStandaloneOffer ? "Available standalone version" : "Latest version"),version:latest.version,distribution:LocalizedStringKey("GarlicTransfer"))
             }
             Divider()
             if monitor.checking {
@@ -1200,7 +1200,7 @@ private enum PublicPromotionJournal {
                     .onChange(of:releaseType){_,_ in monitor.invalidatePreparedApproval()}
                     .onChange(of:updateREADME){_,_ in monitor.invalidatePreparedApproval()}
                 if !monitor.publishMessage.isEmpty {Text(localized(monitor.publishMessage)).garlicFont(.caption).foregroundStyle(.secondary)}
-                Link(destination:URL(string:monitor.publishingRunID.map{"https://github.com/jxz4y/GarlicTransfer-iOS/actions/runs/\($0)"} ?? "https://github.com/jxz4y/GarlicTransfer-iOS/actions/workflows/ios.yml")!){Label("View publishing progress",systemImage:"safari")}
+                Link(destination:URL(string:monitor.publishingRunID.map{"https://github.com/earthonion/GarlicTransfer/actions/runs/\($0)"} ?? "https://github.com/earthonion/GarlicTransfer/actions/workflows/ios.yml")!){Label("View publishing progress",systemImage:"safari")}
                 if monitor.publishing {ProgressView()}
                 }
             }
@@ -1377,7 +1377,7 @@ private struct UpdateSigningDocument:FileDocument {
                 if monitor.publicationAttempt?.workflowRunID != nil {
                     Button("Check publication result"){monitor.checkPublicationResult()}.disabled(monitor.busy)
                 }
-                Link(destination:URL(string:monitor.publicationAttempt?.workflowRunID.map{"https://github.com/jxz4y/GarlicTransfer-iOS/actions/runs/\($0)"} ?? "https://github.com/jxz4y/GarlicTransfer-iOS/actions/workflows/promote-public.yml")!){Label("View publishing progress",systemImage:"safari")}
+                Link(destination:URL(string:monitor.publicationAttempt?.workflowRunID.map{"https://github.com/earthonion/GarlicTransfer/actions/runs/\($0)"} ?? "https://github.com/earthonion/GarlicTransfer/actions/workflows/promote-public.yml")!){Label("View publishing progress",systemImage:"safari")}
             } else if monitor.publicationAttempt?.verified==true {
                 Label("Public release verified.",systemImage:"checkmark.circle").foregroundStyle(.green)
             } else if monitor.publicationAttempt?.reconciledNoRelease==true {

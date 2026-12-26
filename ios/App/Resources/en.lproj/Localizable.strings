@@ -999,7 +999,6 @@
 "Find a font" = "Find a font";
 "Standalone iOS development" = "Standalone iOS development";
 "Original project and contributors" = "Original project and contributors";
-"Release distribution inspiration" = "Release distribution inspiration";
 "Original GarlicTransfer icon · earthonion and contributors" = "Original GarlicTransfer icon · earthonion and contributors";
 "EBT community skin · Native layout inspiration" = "EBT community skin · Native layout inspiration";
 "Sony, PlayStation and PS5 are trademarks of their respective owners. This is an unofficial project." = "Sony, PlayStation and PS5 are trademarks of their respective owners.\nThis is an unofficial project.";
@@ -1792,10 +1791,8 @@
 "No original PS5 backups" = "No original PS5 backups";
 "Build %lld" = "Build %lld";
 
-"jxz4y repository" = "jxz4y repository";
 "earthonion repository" = "earthonion repository";
 
-"jxz4y repository (Recommended)" = "jxz4y repository (Recommended)";
 
 "Recheck GitHub access" = "Recheck GitHub access";
 "Manage your GitHub token in Settings → Updates." = "Manage your GitHub token in Settings → Updates.";
@@ -1814,3 +1811,12 @@
 "Live account API" = "Live account API";
 "The live API test reads the authorized account only." = "The live API test reads the authorized account only.";
 "Free queue" = "Free queue";
+
+// Saves kept in Files.
+"The public download has changed. Move its copy in Files first." = "The public download has changed. Move its copy in Files first.";
+"Duplicate queue entry identifiers." = "Duplicate queue entry identifiers.";
+"Accepted job receipt found without its queue." = "Accepted job receipt found without its queue.";
+"GarlicSaves limit reached. Your saves are kept. Try again in {0} min." = "GarlicSaves limit reached. Your saves are kept. Try again in {0} min.";
+"Release distribution inspiration" = "Release distribution inspiration";
+"Choose a nonempty file or ZIP up to 1 GiB." = "Choose a nonempty file or ZIP up to 1 GiB.";
+"GarlicTransfer" = "GarlicTransfer";

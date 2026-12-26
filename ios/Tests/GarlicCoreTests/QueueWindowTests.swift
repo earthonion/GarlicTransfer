@@ -102,5 +102,7 @@ final class QueueWindowTests:XCTestCase {
         XCTAssertEqual(WorkerSubmissionRateLimit(header:"90").retryAfter,90)
         XCTAssertEqual(WorkerSubmissionRateLimit(header:nil).retryAfter,60)
         XCTAssertEqual(WorkerSubmissionRateLimit(header:"0").retryAfter,1)
+        XCTAssertEqual(WorkerSubmissionRateLimit(header:"86400").retryAfter,86400)
+        XCTAssertEqual(WorkerSubmissionRateLimit(header:"999999999999").retryAfter,RetryPolicy.maxServerRetryAfter)
     }
 }

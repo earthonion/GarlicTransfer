@@ -56,7 +56,7 @@ labels = re.compile(r'\b(?:Text|Button|Label|Section|Toggle|Picker|NavigationLin
 # not translatable interface copy. Keep this list narrow and explicit.
 verbatim_labels = {
     "0123456789abcdef", "EBT", "GarlicSaves", "GarlicTransfer",
-    "GarlicTransfer Enhanced · Rival99900", "GarlicTransfer iOS · jxz4y",
+    "GarlicTransfer Enhanced · Rival99900", "GarlicTransfer iOS · jxzvyy",
     "GarlicTransfer · earthonion", "GarlicTransfer · iOS",
 }
 missing = set()
