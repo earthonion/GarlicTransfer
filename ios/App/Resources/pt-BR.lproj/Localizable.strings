@@ -999,7 +999,6 @@
 "Find a font" = "Buscar fonte";
 "Standalone iOS development" = "Desenvolvimento independente para iOS";
 "Original project and contributors" = "Projeto original e colaboradores";
-"Release distribution inspiration" = "Inspiração para distribuição";
 "Original GarlicTransfer icon · earthonion and contributors" = "Ícone original GarlicTransfer · earthonion e colaboradores";
 "EBT community skin · Native layout inspiration" = "Skin comunitária EBT · Inspiração do layout nativo";
 "Sony, PlayStation and PS5 are trademarks of their respective owners. This is an unofficial project." = "Sony, PlayStation e PS5 são marcas de seus respectivos proprietários.\nEste projeto não é oficial.";
@@ -1792,10 +1791,8 @@
 "No original PS5 backups" = "Nenhum backup original do PS5";
 "Build %lld" = "Build %lld";
 
-"jxz4y repository" = "Repositório jxz4y";
 "earthonion repository" = "Repositório earthonion";
 
-"jxz4y repository (Recommended)" = "Repositório jxz4y (Recomendado)";
 
 "Recheck GitHub access" = "Verificar novamente o acesso ao GitHub";
 "Manage your GitHub token in Settings → Updates." = "Gerencie seu token do GitHub em Ajustes → Atualizações.";
@@ -1814,3 +1811,12 @@
 "Live account API" = "API de conta real";
 "The live API test reads the authorized account only." = "O teste de API consulta apenas a conta autorizada.";
 "Free queue" = "Fila gratuita";
+
+// Saves kept in Files.
+"The public download has changed. Move its copy in Files first." = "O download mudou. Mova a cópia no app Arquivos primeiro.";
+"Duplicate queue entry identifiers." = "Há identificadores duplicados na fila.";
+"Accepted job receipt found without its queue." = "Um comprovante de tarefa aceita foi encontrado sem a fila correspondente.";
+"GarlicSaves limit reached. Your saves are kept. Try again in {0} min." = "Limite do GarlicSaves atingido. Seus saves foram mantidos. Tente novamente em {0} min.";
+"Release distribution inspiration" = "Inspiração para distribuição";
+"Choose a nonempty file or ZIP up to 1 GiB." = "Escolha um arquivo ou ZIP não vazio, de até 1 GiB.";
+"GarlicTransfer" = "GarlicTransfer";

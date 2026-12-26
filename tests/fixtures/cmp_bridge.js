@@ -11,7 +11,10 @@
     { file: 'sdimg_sce_sdmemory', path: `/user/home/${entry.owner}/savedata_prospero/${entry.title}/sdimg_sce_sdmemory`, size: 2048, sha256: 'demo' },
   ] }));
   const calls = { downloads: [], uploads: [], exports: [], imports: [], settings: [], workerModes: [] };
-  let listener = () => {}, settings = { uiLayout: 'cmp', output: '/profiles', assets: '/profiles', metadata: '', useRemoteOracle: true, serverUrl: 'https://example.invalid', workerKey: 'TEST-ONLY' };
+  // Like the app, several parts of the page can listen at once.
+  const listeners = [];
+  const listener = (event) => { for (const callback of [...listeners]) callback(event); };
+  let settings = { uiLayout: 'cmp', output: '/profiles', assets: '/profiles', metadata: '', useRemoteOracle: true, serverUrl: 'https://example.invalid', workerKey: 'TEST-ONLY' };
   window.cmpFixture = { users, entries, local, calls, emit: (event) => listener(event), get settings() { return settings; } };
   window.confirm = () => true;
   window.alert = () => {};
@@ -36,7 +39,7 @@
         accountId: entry.accountId || entry.owner, localSource: 'pc', storage: true, kind: 'save', downloaded: true })) };
     },
     inventory: async () => ({ entries, users }),
-    onEvent: (callback) => { listener = callback; },
+    onEvent: (callback) => { listeners.push(callback); },
     download: async (value) => { calls.downloads.push(value); listener({ type: 'entries', entries, users }); listener({ type: 'ready', message: 'Offline preview · choose the saves to download', users }); },
     select: async (ids) => { calls.downloads.push(ids); },
     cancel: async () => {}, finish: async () => listener({ type: 'done', message: 'Session finished.' }),

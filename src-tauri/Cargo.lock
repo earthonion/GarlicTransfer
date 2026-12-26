@@ -1257,7 +1257,7 @@ dependencies = [
 
 [[package]]
 name = "garlic-core"
-version = "0.4.30"
+version = "0.4.31"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1279,7 +1279,7 @@ dependencies = [
 
 [[package]]
 name = "garlic-transfer"
-version = "0.4.30"
+version = "0.4.31"
 dependencies = [
  "brotli",
  "garlic-core",

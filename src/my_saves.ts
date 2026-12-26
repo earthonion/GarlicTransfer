@@ -1735,8 +1735,25 @@ async function uploadCurrentSave() {
   }
   if (accountClosing) return;
   document.querySelector('[data-page="upload"]').click();
+  offerCloseAfterUpload();
   await startUpload(selection);
 }
+
+// Once this save is on the PS5, offer to close its decrypted files.
+let closeAfterUpload = null;
+function offerCloseAfterUpload() {
+  closeAfterUpload = decryptedWorkspace ? { temporaryId: decryptedTemporaryId, uploading: false } : null;
+}
+window.saveTransfer.onEvent(async event => {
+  const pending = closeAfterUpload;
+  if (!pending) return;
+  if (activeTransfer === 'upload') pending.uploading = true;
+  if (['error', 'canceled'].includes(event.type) || event.type === 'status' && event.message === 'Transfer stopped.') closeAfterUpload = null;
+  if (event.type !== 'done' || event.metadataOnly) return;
+  closeAfterUpload = null;
+  if (!pending.uploading || !decryptedWorkspace || decryptedTemporaryId !== pending.temporaryId) return;
+  if (await confirmSaveAction(uiText('The save is on your PS5. Close the decrypted files?'))) await closeMyWorkspace();
+});
 
 myControls.uploadSaveBtn.addEventListener('click', uploadCurrentSave);
 myControls.uploadEncryptedBtn.addEventListener('click', uploadCurrentSave);

@@ -1,0 +1,47 @@
+/* Status strip (status_strip.ts): the running operation, in the colors of the skin. */
+.status-strip { display: flex; align-items: center; gap: 14px; width: 100%; min-width: 0; font-size: 13px; line-height: 1.35; }
+.status-strip-inside .status-content { flex: 1; min-width: 0; }
+.status-strip-on #status,
+.status-strip-on .card.status-panel:has(#mySavesStatus),
+.status-strip-on #localDownloadSessionStatus { display: none !important; }
+.status-strip-operation {
+  flex-shrink: 0; box-sizing: border-box; min-width: 118px; max-width: 220px; padding: 5px 14px; overflow: hidden; text-align: center;
+  text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--bg-input); color: var(--text-3); font-size: 12px; font-weight: 600;
+}
+.status-strip-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.status-strip-line { display: flex; align-items: baseline; gap: 14px; min-width: 0; }
+.status-strip-stage { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.status-strip-meta { flex-shrink: 0; white-space: nowrap; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.status-strip-bar { height: 4px; overflow: hidden; border-radius: 2px; background: var(--bg-input); }
+.status-strip-fill { width: 0; height: 100%; border-radius: 2px; background: var(--primary); transition: width .3s linear; }
+.status-strip-log {
+  flex-shrink: 0; padding: 4px 10px; border: 1px solid var(--danger-border, var(--danger)); border-radius: 6px;
+  background: transparent; color: var(--text); font: inherit; font-size: 12px; cursor: pointer;
+}
+.status-strip[data-state="idle"] .status-strip-stage { color: var(--text-2); }
+.status-strip:is([data-state="idle"], [data-state="waiting"], [data-state="canceled"]) .status-strip-bar { display: none; }
+.status-strip[data-state="active"] .status-strip-operation {
+  color: var(--text); border-color: var(--primary); background: color-mix(in srgb, var(--primary) 24%, transparent);
+}
+.status-strip[data-state="active"][data-mode="indeterminate"] .status-strip-fill { width: 28%; transition: none; animation: status-strip-slide 1.5s ease-in-out infinite; }
+@keyframes status-strip-slide {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(370%); }
+}
+.status-strip[data-attention="true"] .status-strip-operation {
+  color: var(--gold, #cf963e); border-color: currentColor; background: color-mix(in srgb, var(--gold, #cf963e) 16%, transparent);
+}
+.status-strip[data-state="done"] .status-strip-operation { color: var(--success); border-color: currentColor; background: color-mix(in srgb, var(--success) 12%, transparent); }
+.status-strip[data-state="done"] .status-strip-fill { width: 100%; background: var(--success); }
+.status-strip[data-state="error"] .status-strip-operation { color: #fff; border-color: transparent; background: var(--danger, #9b2c2c); }
+.status-strip[data-state="error"] .status-strip-stage { white-space: normal; }
+.status-strip[data-state="error"] .status-strip-fill { width: 100%; background: var(--danger, #9b2c2c); }
+@media (max-width: 900px) {
+  .status-strip-operation { min-width: 0; max-width: 150px; }
+  .status-strip[data-state="active"] .status-strip-line { flex-wrap: wrap; gap: 0 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .status-strip-fill { transition: none; }
+  .status-strip[data-state="active"][data-mode="indeterminate"] .status-strip-fill { width: 100%; opacity: .45; animation: none; }
+}

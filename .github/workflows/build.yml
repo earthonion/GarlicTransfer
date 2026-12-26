@@ -316,79 +316,50 @@ jobs:
     with:
       upstream_release: ${{ startsWith(github.ref, 'refs/tags/v') }}
 
-  release:
-    if: ${{ always() && github.server_url == 'https://github.com' && startsWith(github.ref, 'refs/tags/v') }}
-    needs: [build-linux, build-windows, build-macos, build-android, smoke-linux, smoke-windows, build-ios]
-    runs-on: ubuntu-latest
+  # Each platform is published as soon as it is ready and checked: one that waits
+  # for a machine, or fails, does not hold the others back. The first one that
+  # ends opens the release, the next ones add their files to it.
+  publish-windows:
+    needs: [build-windows, smoke-windows]
+    if: ${{ github.server_url == 'https://github.com' && startsWith(github.ref, 'refs/tags/v') }}
     permissions:
       contents: write
-    steps:
-      - if: ${{ needs.build-linux.result == 'success' }}
-        uses: actions/download-artifact@v7
-        with:
-          name: linux
-          path: artifacts
-      - if: ${{ needs.build-windows.result == 'success' }}
-        uses: actions/download-artifact@v7
-        with:
-          pattern: windows-*
-          merge-multiple: true
-          path: artifacts
-      - if: ${{ needs.build-macos.result == 'success' }}
-        uses: actions/download-artifact@v7
-        with:
-          name: macos
-          path: artifacts
-      - if: ${{ needs.build-android.result == 'success' }}
-        uses: actions/download-artifact@v7
-        with:
-          name: android
-          path: artifacts
-      - if: ${{ needs.build-ios.result == 'success' }}
-        uses: actions/download-artifact@v7
-        with:
-          name: ${{ needs.build-ios.outputs.artifact }}
-          path: ios-release
-      - if: ${{ needs.build-ios.result == 'success' }}
-        name: Stage iOS release asset
-        env:
-          IPA_ARTIFACT: ${{ needs.build-ios.outputs.artifact }}
-        run: |
-          set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
-          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?$ ]]
-          test -f "ios-release/${IPA_ARTIFACT}.ipa"
-          cp "ios-release/${IPA_ARTIFACT}.ipa" "artifacts/GarlicTransfer-iOS-${version}.ipa"
-      - run: ls -lh artifacts/
-      - if: ${{ needs.build-linux.result == 'success' }}
-        name: Publish Linux assets
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            artifacts/*.AppImage
-            artifacts/*.deb
-          generate_release_notes: true
-      - if: ${{ needs.build-windows.result == 'success' }}
-        name: Publish Windows assets
-        uses: softprops/action-gh-release@v2
-        with:
-          files: artifacts/*.exe
-          generate_release_notes: false
-      - if: ${{ needs.build-macos.result == 'success' }}
-        name: Publish macOS asset
-        uses: softprops/action-gh-release@v2
-        with:
-          files: artifacts/*.dmg
-          generate_release_notes: false
-      - if: ${{ needs.build-android.result == 'success' }}
-        name: Publish Android asset
-        uses: softprops/action-gh-release@v2
-        with:
-          files: artifacts/*.apk
-          generate_release_notes: false
-      - if: ${{ needs.build-ios.result == 'success' }}
-        name: Publish iOS asset
-        uses: softprops/action-gh-release@v2
-        with:
-          files: artifacts/*.ipa
-          generate_release_notes: false
+    uses: ./.github/workflows/publish.yml
+    with:
+      artifacts: 'windows-*'
+
+  publish-linux:
+    needs: [build-linux, smoke-linux]
+    if: ${{ github.server_url == 'https://github.com' && startsWith(github.ref, 'refs/tags/v') }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      artifacts: 'linux'
+
+  publish-macos:
+    needs: [build-macos]
+    if: ${{ github.server_url == 'https://github.com' && startsWith(github.ref, 'refs/tags/v') }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      artifacts: 'macos'
+
+  publish-android:
+    needs: [build-android]
+    if: ${{ github.server_url == 'https://github.com' && startsWith(github.ref, 'refs/tags/v') }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      artifacts: 'android'
+
+  publish-ios:
+    needs: [build-ios]
+    if: ${{ github.server_url == 'https://github.com' && startsWith(github.ref, 'refs/tags/v') }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      artifacts: ${{ needs.build-ios.outputs.artifact }}

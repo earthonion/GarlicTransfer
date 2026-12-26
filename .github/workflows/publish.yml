@@ -1,0 +1,33 @@
+name: Publish one platform
+
+# Called by build.yml, once for each platform, as soon as its files are ready.
+on:
+  workflow_call:
+    inputs:
+      artifacts:
+        description: 'Artifacts of this platform (a pattern)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: ${{ inputs.artifacts }}
+          merge-multiple: true
+          path: artifacts
+      - name: Add the files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: bash .github/scripts/publish-release.sh artifacts

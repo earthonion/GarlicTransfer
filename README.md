@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="build/icons/256x256.png" width="128" height="128" alt="GarlicTransfer">
+<img src="docs/images/icon.svg" width="128" height="128" alt="GarlicTransfer">
 
 # GarlicTransfer
 
@@ -19,7 +19,7 @@
 
 <a href="https://github.com/earthonion/GarlicTransfer/releases/latest"><strong>Download</strong></a> · <a href="https://github.com/earthonion/GarlicTransfer/issues/new">Report a bug</a> · <a href="https://garlicsaves.com">GarlicSaves</a> · <a href="https://ko-fi.com/earthonion">Support</a>
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+[English](README.md) | [简体中文](readme/README.zh-CN.md) | [Português (Brasil)](readme/README.pt-BR.md)
 
 </div>
 
@@ -46,15 +46,27 @@ This is research software. Back up your saves before using Upload. Upload can ov
 
 Console-to-PC downloading has been exercised on 13.60. On one tested 14.22 console, browsing from the home screen and downloading the save list worked with the decimal PSN account ID. GarlicTransfer accepts that ID directly or reads it from a standard PS4 USB backup folder. The one-time Data Transfer menu pairing alternative is experimental: its listener has automated protocol tests but has not yet completed a live PS5 pairing. Other firmware versions use the inferred major-version mapping and remain unverified.
 
+## Guided Save (desktop)
+
+Guided Save puts the GarlicSaves authorization, the PS5 pairing and the replacement by a community save on one page.
+
+1. Open **Guided Save**, sign in to GarlicSaves, discover your PS5, and pair it if needed.
+2. Choose **Read games from PS5**, then select a game and its console user.
+3. Games with a Save DB match appear first. Choose a community save, or **Import my own save** beside a game to use a local encrypted save or ZIP. **Show all games** lets you import for games without a community save.
+4. Select **Back up & prepare replacement**. The original files of the game and the console manifest are downloaded to a separate folder under **Guided Backups** in your save storage. The replacement is then encrypted for the account of that PS5 user.
+5. Once the backup and the replacement are ready, select **Upload to PS5** and follow the Data Transfer prompts of the console. Keep the original backup, especially if the console asks you to delete the existing save before the import.
+
+The server answers `GET /api/v1/savedb?title_id=…&page=…` (the catalog of a game) and `GET /api/v1/savedb/<entry_id>/download?title_id=…` (a ZIP), with the worker key of the installation.
+
 ## iOS / iPadOS
 
-Native PS5 save management for iPhone and iPad. The iOS port was started by [@jxzvyy](https://github.com/jxzvyy) (formerly jxz4y), who is back on GitHub and continues the standalone app in [jxzvyy/GarlicTransfer-iOS](https://github.com/jxzvyy/GarlicTransfer-iOS). The version below is built from [`ios/`](ios/) in this repository and published with every GarlicTransfer release.
+Native PS5 save management for iPhone and iPad. The iOS port was started by [@jxzvyy](https://github.com/jxzvyy) (formerly jxz4y), who stopped working on it in December 2026. It is built from [`ios/`](ios/) in this repository and published with every GarlicTransfer release.
 
 [![Download the IPA](https://img.shields.io/github/v/release/earthonion/GarlicTransfer?style=for-the-badge&label=Download%20IPA&logo=apple&color=007AFF)](https://github.com/earthonion/GarlicTransfer/releases/latest)
 [![Report an Issue](https://img.shields.io/badge/Report_an_Issue-GitHub-red?style=for-the-badge&logo=github)](https://github.com/earthonion/GarlicTransfer/issues/new)
 
 > [!WARNING]
-> The old source `https://github.com/jxz4y/GarlicTransfer-iOS/releases/latest/download/sideload-source.json` no longer answers: remove it from SideStore, AltStore or Feather. Then install the IPA from this repository's releases, or follow the new repository, [jxzvyy/GarlicTransfer-iOS](https://github.com/jxzvyy/GarlicTransfer-iOS).
+> The old source `https://github.com/jxz4y/GarlicTransfer-iOS/releases/latest/download/sideload-source.json` no longer answers: remove it from SideStore, AltStore or Feather. Then install the IPA from this repository's releases. The app of version 0.4.31 and older looked for its updates in that old repository too: install the next one by hand once, and the updates in the app work again.
 
 ### Before you install
 
@@ -138,7 +150,7 @@ system's preferred languages and falls back to English. See
 Oracle choices:
 
 - **Volunteer workers:** click **Authorize this installation** in Settings and approve the request with your GarlicSaves account. Each installation receives a separate revocable credential and can access only its own jobs. The server must support `ppr_derive`; the corresponding worker implementation is in garlic-worker 1.1.7 or newer.
-- **Local oracle:** disable volunteer workers and enter the jailbroken PS5's IPv4 address. GarlicTransfer deploys `poc/local_worker/garlic-local-worker.elf` through the console's payload listener on port 9021 when needed. The combined helper provides transfer keys on port 9022 and local decrypt, encrypt and resign jobs on port 9023. See [LOCAL-WORKER.md](LOCAL-WORKER.md) for setup.
+- **Local oracle:** disable volunteer workers and enter the jailbroken PS5's IPv4 address. GarlicTransfer deploys `poc/local_worker/garlic-local-worker.elf` through the console's payload listener on port 9021 when needed. The combined helper provides transfer keys on port 9022 and local decrypt, encrypt and resign jobs on port 9023. See [the local worker documentation](poc/local_worker/README.md) for setup.
 
 ### Authorize an installation
 

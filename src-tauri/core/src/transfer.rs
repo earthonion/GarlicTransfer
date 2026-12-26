@@ -44,6 +44,9 @@ struct Upload {
     signalled: bool,
     data: bool,
     sent: bool,
+    /// The PS5 closed its connection of commands, or of files.
+    command_closed: bool,
+    data_closed: bool,
     reboot: bool,
     reboot_done: bool,
 }
@@ -58,7 +61,7 @@ impl Session {
         Arc::new(Self {
             kind, completed: AtomicBool::new(false), awaiting_selection: AtomicBool::new(false), child: Mutex::default(), stdin: Mutex::default(),
             relay: Mutex::default(), folders: Mutex::default(), output: output.into(),
-            upload: Mutex::new(Upload { silence: Silence::new(PATIENCE), finish: None, announced: false, signalled: false, data: false, sent: false, reboot: false, reboot_done: false }),
+            upload: Mutex::new(Upload { silence: Silence::new(PATIENCE), finish: None, announced: false, signalled: false, data: false, sent: false, command_closed: false, data_closed: false, reboot: false, reboot_done: false }),
         })
     }
 
@@ -598,6 +601,7 @@ impl App {
             let mut upload = session.upload.lock().unwrap();
             if has("[tcp] connection from") {
                 upload.finish = None;
+                upload.command_closed = false;
                 if !upload.sent && !upload.reboot {
                     upload.silence.start();
                 }
@@ -607,12 +611,20 @@ impl App {
                 upload.announced = true;
                 status = Some("Sending the source power signal automatically in 1 second.");
             }
-            if lower.contains("cmd=0xb3") && !upload.sent {
+            let waiting = has("[tcp] waiting for the next command connection");
+            upload.command_closed |= waiting;
+            if has("[data] connection from") {
+                upload.data_closed = false;
+            }
+            upload.data_closed |= has("[data] connection closed") || has("[data] session ended:") || lower.contains("[data] response complete cmd=0xb3");
+            // The question of the PS5 is not enough: it may leave before the answer.
+            if lower.contains("response complete cmd=0xb3") && !upload.sent {
                 upload.sent = true;
                 upload.silence.end();
                 status = Some("Save data sent. Waiting for the console to disconnect.");
             }
-            if lower.contains("response complete cmd=0xb0") && !upload.reboot {
+            // The PS5 can send B0 and 93 as a handshake, before the saves.
+            if lower.contains("response complete cmd=0xb0") && upload.sent && !upload.reboot {
                 upload.reboot = true;
                 status = Some("Reboot requested. Waiting for the console to reconnect for reboot authentication.");
             }
@@ -622,11 +634,13 @@ impl App {
             }
             let command_ended = has("[cmd] session ended:");
             let data_ended = has("[data] session ended:");
-            let waiting = has("[tcp] waiting for the next command connection");
             if upload.sent && !upload.reboot && lower.contains("response complete cmd=0x94") {
                 done = Some("Save upload completed. The client may reboot to finish.");
             } else if upload.reboot_done && (command_ended || upload.sent && (data_ended || waiting)) {
                 done = Some("Save upload and reboot authentication completed.");
+            } else if upload.sent && !upload.reboot && upload.command_closed && upload.data_closed {
+                // Both are closed: only a restart of the PS5 can still follow.
+                upload.finish = Some((Instant::now() + Duration::from_secs(5), "Save upload completed. The console closed the transfer session."));
             } else if upload.sent && waiting {
                 upload.finish = Some(if upload.reboot {
                     (Instant::now() + Duration::from_secs(240), "Saves sent. The PS5 did not reconnect after restarting. Check the save on the PS5.")
@@ -916,6 +930,7 @@ impl App {
                 if let Some(line) = self.watch.end("stopped", &json!(STOPPED)) {
                     self.say(&line);
                 }
+                self.send("canceled", json!({ "message": STOPPED }));
                 Ok(Value::Null)
             }
             "transfer:select" => {

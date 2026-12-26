@@ -193,6 +193,14 @@ def extract_archive(archive, workspace, portable=False):
     return workspace
 
 
+def extract_community_archive(archive, workspace):
+    with ZipFile(archive) as source:
+        files = [item for item in source.infolist() if not item.is_dir()]
+        if not files or len(files) > 200 or sum(item.file_size for item in files) > 512 * 1024 * 1024:
+            raise ValueError("Community save exceeds the file count or size limit.")
+    return extract_archive(archive, workspace, portable=True)
+
+
 def pack_workspace(workspace, archive):
     workspace = Path(workspace).expanduser()
     archive = Path(archive).expanduser()
@@ -590,6 +598,9 @@ def main():
     extract.add_argument("archive")
     extract.add_argument("workspace")
     extract.add_argument("--portable", action="store_true")
+    community = subparsers.add_parser("extract-community")
+    community.add_argument("archive")
+    community.add_argument("workspace")
     pack = subparsers.add_parser("pack")
     pack.add_argument("workspace")
     pack.add_argument("archive")
@@ -632,6 +643,9 @@ def main():
                 if not args.archive:
                     raise ValueError("Choose a save ZIP to inspect.")
                 output = inspect_inputs(args.archive)
+        elif args.command == "extract-community":
+            result = extract_community_archive(args.archive, args.workspace)
+            output = {"workspace": str(result)}
         elif args.command == "extract":
             result = extract_archive(args.archive, args.workspace, portable=args.portable)
             output = {"workspace": str(result)}

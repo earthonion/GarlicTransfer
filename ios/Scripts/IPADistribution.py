@@ -69,6 +69,9 @@ def validate(path, version, build, *, diagnostic_catalog=None):
         executable = info.get("CFBundleExecutable", "")
         require(isinstance(executable, str) and executable and "/" not in executable
                 and prefix + executable in archive.namelist(), "Missing app executable")
+        binary = archive.getinfo(prefix + executable)
+        require(binary.file_size > 0 and stat.S_IFMT(binary.external_attr >> 16) in (0, stat.S_IFREG),
+                "Empty or invalid app executable")
         privacy = {}
         for name in archive.namelist():
             if name == prefix + "Info.plist" or (name.startswith(prefix) and name.endswith(".appex/Info.plist")):
@@ -115,10 +118,10 @@ def source(path, info, privacy, permissions, repo, revision, date=None):
     return {
         "name": "GarlicTransfer iOS", "identifier": "dev.garlictransfer.ios.source",
         "subtitle": "PS5 save transfers on iPhone and iPad",
-        "description": "Standalone iOS port of GarlicTransfer by jxz4y. IPA source for AltStore Classic and compatible signing apps. AltStore PAL requires a separate notarized marketplace source.",
+        "description": "iOS app of GarlicTransfer, started by jxzvyy. IPA source for AltStore Classic and compatible signing apps. AltStore PAL requires a separate notarized marketplace source.",
         "website": site, "iconURL": icon, "tintColor": "#40C9D8",
         "apps": [{
-            "name": "GarlicTransfer", "bundleIdentifier": BUNDLE, "developerName": "jxz4y",
+            "name": "GarlicTransfer", "bundleIdentifier": BUNDLE, "developerName": "earthonion",
             "subtitle": "Manage and transfer PS5 saves",
             "localizedDescription": "Download, manage and process PS5 saves. Back up saves before transferring them.",
             "iconURL": icon, "tintColor": "#40C9D8", "category": "utilities",

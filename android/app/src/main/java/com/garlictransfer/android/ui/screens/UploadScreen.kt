@@ -46,6 +46,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.garlictransfer.android.R
 import com.garlictransfer.android.db.AndroidSqlDbFactory
+import com.garlictransfer.android.root.PortLease
 import com.garlictransfer.android.root.Ports
 import com.garlictransfer.android.root.RootHelper
 import com.garlictransfer.android.root.RootManager
@@ -53,6 +54,7 @@ import com.garlictransfer.android.root.RootState
 import com.garlictransfer.android.session.Profiles
 import com.garlictransfer.android.settings.AppSettings
 import com.garlictransfer.android.ui.LocalSnackbarHostState
+import com.garlictransfer.android.ui.components.CopyLogButton
 import com.garlictransfer.android.ui.components.EmptyState
 import com.garlictransfer.android.ui.components.LogView
 import com.garlictransfer.android.ui.components.RootNoticeDialog
@@ -142,6 +144,7 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             val granted = RootHelper.requestRoot()
             val context = getApplication<Application>()
+            if (granted) PortLease.cleanUp(context)
             if (!granted) RootHelper.diagnostics(context).forEach(UploadController::appendLog)
             update {
                 it.copy(
@@ -175,28 +178,48 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
         }
         val blocked = Ports.lowPortsBlocked()
         update { it.copy(lowPortsBlocked = blocked) }
-        if (blocked && settings.rootNoticeHidden && RootHelper.state() == RootState.GRANTED) {
+        if (blocked && settings.rootNoticeHidden && settings.uploadWithRoot && RootHelper.state(getApplication()) != RootState.NONE) {
             onDialogRoot(false)
-        } else if (blocked || !settings.rootNoticeHidden) {
+        } else if (blocked && settings.rootNoticeHidden && !settings.uploadWithRoot) {
+            onDialogTryWithoutRoot(false)
+        } else if (blocked) {
             update { it.copy(showRootDialog = true) }
         } else {
-            launchService()
+            // The phone lets apps use these ports: no root needed.
+            startWithoutRoot()
         }
     }
 
+    private fun startWithoutRoot() {
+        if (!PortLease.reserve(UploadService.PORT_HOLDER)) {
+            update { it.copy(message = getApplication<Application>().getString(R.string.ports_busy)) }
+            return
+        }
+        UploadController.reset()
+        launchService()
+    }
+
     fun onDialogRoot(dontShowAgain: Boolean) {
-        persistRootNotice(dontShowAgain)
+        persistRootNotice(dontShowAgain, withRoot = true)
         update { it.copy(showRootDialog = false) }
+        // The log starts here: what root answers stays readable in it.
+        UploadController.reset()
         viewModelScope.launch(Dispatchers.IO) {
             val context = getApplication<Application>()
+            if (!PortLease.reserve(UploadService.PORT_HOLDER)) {
+                update { it.copy(message = context.getString(R.string.ports_busy)) }
+                return@launch
+            }
             if (!RootHelper.isRootAvailable()) {
+                PortLease.free(UploadService.PORT_HOLDER)
                 RootHelper.diagnostics(context).forEach(UploadController::appendLog)
                 update { it.copy(message = rootRefusedMessage(context)) }
                 return@launch
             }
             // The stock ports when the kernel allows it, else iptables (older kernels).
-            val mode = RootHelper.openPorts(UploadController::appendLog)
+            val mode = PortLease.open(context, UploadController::appendLog)
             if (mode == null) {
+                PortLease.free(UploadService.PORT_HOLDER)
                 update { it.copy(message = context.getString(R.string.root_open_failed)) }
                 return@launch
             }
@@ -207,9 +230,9 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun onDialogTryWithoutRoot(dontShowAgain: Boolean) {
-        persistRootNotice(dontShowAgain)
+        persistRootNotice(dontShowAgain, withRoot = false)
         update { it.copy(showRootDialog = false) }
-        launchService()
+        startWithoutRoot()
     }
 
     fun onDialogCancel() {
@@ -224,21 +247,27 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
         update { it.copy(message = null) }
     }
 
-    private fun persistRootNotice(hidden: Boolean) {
+    private fun persistRootNotice(hidden: Boolean, withRoot: Boolean) {
         if (!hidden) return
         val context = getApplication<Application>()
         val settings = AppSettings.load(context)
-        AppSettings.save(context, settings.copy(rootNoticeHidden = true))
+        AppSettings.save(context, settings.copy(rootNoticeHidden = true, uploadWithRoot = withRoot))
     }
 
     private fun launchService() {
         val context = getApplication<Application>()
-        val profile = ui.selectedProfile ?: return
-        val user = ui.users.firstOrNull { it.id == ui.selectedUser } ?: return
+        val profile = ui.selectedProfile
+        val user = ui.users.firstOrNull { it.id == ui.selectedUser }
         val ids = ui.selectedSaves.sorted()
-        if (ids.isEmpty()) return
-        UploadController.reset()
-        context.startForegroundService(UploadService.startIntent(context, Profiles.dir(context, profile), user.id, user.name, ids))
+        val started = profile != null && user != null && ids.isNotEmpty() && runCatching {
+            UploadController.setState(UploadState.Preparing)
+            context.startForegroundService(UploadService.startIntent(context, Profiles.dir(context, profile), user.id, user.name, ids))
+        }.onFailure { UploadController.setState(UploadState.Error(it.message ?: it.javaClass.simpleName)) }.isSuccess
+        // Nothing hosts the upload: the ports must not stay open.
+        if (!started) {
+            UploadController.takePortMode()?.let { mode -> PortLease.close(context, mode) }
+            PortLease.free(UploadService.PORT_HOLDER)
+        }
     }
 }
 
@@ -316,7 +345,8 @@ fun UploadScreen(vm: UploadViewModel = viewModel()) {
                         ) {
                             RadioButton(
                                 selected = ui.selectedUser == user.id,
-                                onClick = if (uploadState.isActive()) null else ({ vm.selectUser(user.id) }),
+                                onClick = { vm.selectUser(user.id) },
+                                enabled = !uploadState.isActive(),
                             )
                             // Name above the ID: a long PSN name never pushes the ID off screen.
                             Column(modifier = Modifier.weight(1f)) {
@@ -351,7 +381,8 @@ fun UploadScreen(vm: UploadViewModel = viewModel()) {
                         ) {
                             Checkbox(
                                 checked = save.id in ui.selectedSaves,
-                                onCheckedChange = if (uploadState.isActive()) null else ({ vm.toggleSave(save.id) }),
+                                onCheckedChange = { vm.toggleSave(save.id) },
+                                enabled = !uploadState.isActive(),
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(save.title, style = MaterialTheme.typography.bodyMedium)
@@ -388,10 +419,17 @@ fun UploadScreen(vm: UploadViewModel = viewModel()) {
             }
         }
 
-        if (uploadState !is UploadState.Idle) {
+        if (uploadState !is UploadState.Idle || uploadLog.isNotEmpty()) {
             item {
                 SectionCard {
                     Text(uploadStateLabel(uploadState), style = MaterialTheme.typography.titleSmall)
+                    if (uploadState is UploadState.Done || uploadState is UploadState.Error) {
+                        Text(
+                            uploadStateMessage(uploadState),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (uploadState is UploadState.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     if (uploadState.isActive()) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
@@ -408,6 +446,7 @@ fun UploadScreen(vm: UploadViewModel = viewModel()) {
                         }
                     }
                     LogView(uploadLog)
+                    CopyLogButton(uploadLog)
                 }
             }
         }
@@ -423,8 +462,14 @@ private fun uploadStateLabel(state: UploadState): String = when (state) {
     is UploadState.Transferring -> stringResource(R.string.upload_state_transfer)
     is UploadState.WaitingDisconnect -> stringResource(R.string.upload_state_disconnect)
     is UploadState.RebootRequested -> stringResource(R.string.upload_state_reboot)
+    is UploadState.Done -> stringResource(R.string.upload_state_done)
+    is UploadState.Error -> stringResource(R.string.upload_state_error)
+}
+
+private fun uploadStateMessage(state: UploadState): String = when (state) {
     is UploadState.Done -> state.message
     is UploadState.Error -> state.message
+    else -> ""
 }
 
 /**

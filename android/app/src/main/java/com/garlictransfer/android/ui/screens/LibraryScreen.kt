@@ -167,7 +167,7 @@ fun LibraryScreen(vm: LibraryViewModel = viewModel()) {
         }
     }
 
-    var pendingExport by androidx.compose.runtime.remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var pendingExport by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Pair<Long, String>?>(null) }
     val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
     ) { uri ->
@@ -175,7 +175,7 @@ fun LibraryScreen(vm: LibraryViewModel = viewModel()) {
         pendingExport = null
         if (uri != null && request != null) vm.export(request.first, request.second, uri)
     }
-    var pendingPick by androidx.compose.runtime.remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var pendingPick by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Pair<Long, String>?>(null) }
     val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
     ) { uri ->

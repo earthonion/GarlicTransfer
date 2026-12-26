@@ -13,6 +13,7 @@ pub mod extra;
 pub mod extras;
 pub mod files;
 pub mod garlic;
+pub mod guided;
 pub mod host;
 pub mod hosted;
 pub mod http;

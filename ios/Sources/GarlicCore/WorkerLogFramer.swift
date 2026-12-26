@@ -18,7 +18,7 @@ public struct WorkerLogFramer:Sendable {
                 pending.removeAll(keepingCapacity:true)
                 dropping=false
             } else if !dropping {
-                if pending.count<4096 {pending.append(byte)}
+                if pending.count<4096 || (pending.count==4096 && byte==13) {pending.append(byte)}
                 else {pending.removeAll(keepingCapacity:true);dropping=true}
             }
         }

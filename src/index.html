@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="cmp_skin.css">
   <link rel="stylesheet" href="youtube_mode.css">
+  <link rel="stylesheet" href="status_strip.css">
   <script src="bridge.js"></script>
   <script src="youtube_mode.js"></script>
 </head>
@@ -16,6 +17,7 @@
     <div class="brand"><span class="classic-brand" data-i18n-skip>Garlic<strong>Transfer</strong></span><span class="cmp-brand cmp-only"><img alt="Spicy Garlic mascot"><span data-i18n-skip>Spicy Garlic<small>GarlicTransfer</small></span></span></div>
     <nav class="nav">
       <button class="nav-item active" data-page="console" type="button">Console</button>
+      <button class="nav-item" data-page="guided" type="button">Guided Save</button>
       <button class="nav-item" data-page="download" type="button">Download</button>
       <button class="nav-item" data-page="upload" type="button">Upload</button>
       <button class="nav-item" data-page="library" type="button">Library</button>
@@ -85,6 +87,58 @@
       <button id="cmpViewLog" type="button">View log</button>
     </div>
     <div class="page-scroll">
+
+      <section id="guidedPage" class="page" hidden>
+        <header class="guided-header">
+          <h2>Guided Save</h2>
+          <p>Replace a PS5 save with a community save or your own file. GarlicTransfer backs up the original first.</p>
+          <ol class="guided-steps" aria-label="Guided Save progress">
+            <li id="guidedStepConnect" aria-current="step">Connect</li>
+            <li id="guidedStepChoose">Choose a save</li>
+            <li id="guidedStepUpload">Upload</li>
+          </ol>
+        </header>
+        <div class="guided-flow">
+          <div id="guidedAuth" class="card guided-card">
+            <h3>Sign in to GarlicSaves</h3>
+            <p class="card-hint">Authorize this installation to use Save DB and remote save processing.</p>
+            <div class="guided-card-actions"><button id="guidedSignin" class="btn-primary" type="button">Sign in</button></div>
+          </div>
+          <div id="guidedConsole" class="card guided-card" hidden>
+            <div class="guided-card-heading">
+              <div><h3>Connect your PS5</h3><p class="card-hint">Choose the console that has the save you want to replace.</p></div>
+              <button id="guidedFind" type="button">Find PS5</button>
+            </div>
+            <p id="guidedEmptyConsoles" class="guided-empty" hidden>Connect your PS5 to the same network, then select Find PS5.</p>
+            <div id="guidedConsoles" class="guided-choices"></div>
+            <div class="guided-card-actions"><button id="guidedPair" class="btn-primary" type="button" disabled>Pair PS5</button></div>
+          </div>
+          <div id="guidedGames" class="card guided-card" hidden>
+            <div class="guided-card-heading"><h3>Games on your PS5</h3><button id="guidedShowAll" type="button">Show all games</button></div>
+            <p id="guidedEmptyGames" class="guided-empty" hidden>No saved games with a linked PSN account were found.</p>
+            <div id="guidedGameList" class="guided-choices"></div>
+          </div>
+          <div id="guidedMatches" class="card guided-card" hidden>
+            <h3 id="guidedGameTitle">Community saves</h3>
+            <p id="guidedEmptyMatches" class="guided-empty" hidden>No community saves for this game ID.</p>
+            <div id="guidedMatchList" class="guided-choices"></div>
+            <p id="guidedImportNotice" class="card-hint" hidden>GarlicSaves will process your file and resign it for this PS5 user.</p>
+            <p class="card-hint">The PS5 will restart after GarlicTransfer backs up the original save files.</p>
+            <div class="guided-card-actions"><button id="guidedBackup" class="btn-primary" type="button" disabled>Back up &amp; prepare replacement</button></div>
+          </div>
+          <div id="guidedReady" class="card guided-card" hidden>
+            <h3 id="guidedReadyHeading">Replacement ready</h3>
+            <p class="card-hint">Your original backup is stored separately. Follow the PS5 prompts to import the resigned replacement.</p>
+            <div class="guided-card-actions"><button id="guidedUpload" class="btn-primary" type="button">Upload to PS5</button></div>
+          </div>
+        </div>
+        <p id="guidedStatus" role="status" aria-live="polite"></p>
+        <div class="guided-actions">
+          <button id="guidedBackupLocation" type="button" hidden>Open original backup</button>
+          <button id="guidedCancel" type="button" hidden>Cancel</button>
+          <button id="guidedReset" type="button" hidden>Start over</button>
+        </div>
+      </section>
 
       <!-- ═══ Console ═══ -->
       <section id="consolePage" class="page">
@@ -1131,6 +1185,7 @@
   <script src="update_prompt.js"></script>
   <script src="ps5_errors.js"></script>
   <script src="upload_queue.js"></script>
+  <script src="guided_mode.js"></script>
   <script src="renderer.js"></script>
   <script src="priority_queue_view.js"></script>
   <script src="settings_extras.js"></script>
@@ -1151,5 +1206,6 @@
   <script src="private_text.js"></script>
   <script src="help.js"></script>
   <script src="history.js"></script>
+  <script src="status_strip.js"></script>
 </body>
 </html>

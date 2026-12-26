@@ -44,8 +44,11 @@ def storage_match(parent, name, folders):
 
 # Function = PS4 Companions
 def require_ps4_companions(files, save_type):
-    if save_type != "savedata":
-        return
+    if save_type == "savedata":
+        ps4_companion_pairs(files)
+
+
+def ps4_companion_pairs(files):
     paths = {}
     for _, suffix in files:
         key = suffix.replace("\\", "/").casefold()
@@ -72,6 +75,7 @@ def require_ps4_companions(files, save_type):
     for suffix in paths:
         if suffix.endswith(".bin") and suffix not in owners:
             raise ValueError(f"The PS4 .bin file has no matching save image: {paths[suffix]}")
+    return {paths[image]: paths[companion] for companion, image in owners.items()}
 
 
 # Function = Storage Selection

@@ -10,6 +10,20 @@ final class QueueSubmissionCheckpointTests:XCTestCase {
         var batch=UUID()
     }
 
+    func testRestoreRejectsAmbiguousStateBeforePublishing() throws {
+        let entry=Entry()
+        let missing:[Entry]?=nil
+        let receipt=QueueSubmissionCheckpoint.Acceptance(ids:[entry.id],job:Job(job_id:"test",job_token:"fixture"))
+        XCTAssertTrue(try QueueSubmissionCheckpoint.restore(missing,receipt:nil).items.isEmpty)
+        XCTAssertThrowsError(try QueueSubmissionCheckpoint.restore(missing,receipt:receipt))
+        XCTAssertThrowsError(try QueueSubmissionCheckpoint.restore([entry,entry],receipt:receipt))
+        XCTAssertThrowsError(try QueueSubmissionCheckpoint.restore([entry,entry],receipt:nil))
+        let recovered=try QueueSubmissionCheckpoint.restore([entry],receipt:receipt)
+        XCTAssertTrue(recovered.needsCheckpoint)
+        XCTAssertEqual(recovered.items.first?.job,receipt.job)
+        XCTAssertFalse(try QueueSubmissionCheckpoint.restore(recovered.items,receipt:receipt).needsCheckpoint)
+    }
+
     private enum DiskFailure:Error {case write}
 
     func testHostedServerChangeAllowsOnlyUnsubmittedPendingInputsAndTerminalItems() {

@@ -161,7 +161,19 @@ fn serve(mut socket: TcpStream, jobs: Arc<Mutex<Vec<Vec<u8>>>>, orders: Arc<Mute
     }
     let path = head.split(' ').nth(1).unwrap().to_string();
     let mut status = "200 OK";
-    let answer = if head.starts_with("POST") {
+    let answer = if path.starts_with("/api/v1/savedb") {
+        // Save DB: two pages for the game, and an archive of two slots.
+        orders.lock().unwrap().push(format!("{} {path}", header("x-worker-key:")));
+        if path.contains("/download") {
+            let slots = [save("SLOT1", "shared one"), save("NEW", "shared two")];
+            zipped(&slots.into_iter().enumerate().flat_map(|(index, files)| files.into_iter().map(move |(name, data)| (format!("slot{index}/{name}"), data))).collect())
+        } else if path.contains(TITLE) {
+            let page = if path.ends_with("page=1") { 1 } else { 2 };
+            json!({ "entries": [{ "id": page, "title": "New Game+", "title_id": TITLE, "description": "All items", "score": 4 }], "has_next": page == 1 }).to_string().into_bytes()
+        } else {
+            br#"{"entries":[],"has_next":false}"#.to_vec()
+        }
+    } else if head.starts_with("POST") {
         let form = form(header("content-type:").split("boundary=").nth(1).unwrap(), &request[start..]);
         orders.lock().unwrap().push(form.fields.iter().map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join("&"));
         if let Some((name, data)) = form.files.iter().find(|file| file.1.len() > LARGEST) {
@@ -442,4 +454,62 @@ fn the_originals_are_exported_and_backed_up() {
     let mut without_key = f.game_options(json!({}));
     without_key["workerKey"] = "".into();
     assert_eq!(f.call("save-editor:decrypt-selection", without_key).unwrap_err(), "Authorize the app first!");
+}
+
+#[test]
+fn a_community_save_replaces_the_original_only_after_its_backup() {
+    let f = Fixture::new();
+    let mut settings = f.call("settings:get", Value::Null).unwrap();
+    assert!(f.call("guided:begin", "AABBCCDDEEFF".into()).unwrap_err().starts_with("Sign in to GarlicSaves"));
+    for (name, value) in [("serverUrl", f.address.as_str()), ("workerKey", "key"), ("installationId", "test")] {
+        settings[name] = value.into();
+    }
+    f.call("settings:set", settings).unwrap();
+    assert_eq!(f.call("guided:available-titles", json!([TITLE, "ppsa12345", "CUSA54321"])).unwrap(), json!({ "titles": [TITLE], "incomplete": false }));
+    let catalog = f.call("guided:catalog", TITLE.into()).unwrap();
+    assert_eq!((catalog.as_array().unwrap().len(), &catalog[1]["id"], &catalog[0]["description"]), (2, &2.into(), &"All items".into()));
+
+    // The original, as the download of the PS5 leaves it.
+    let session = f.call("guided:begin", "AABBCCDDEEFF".into()).unwrap();
+    let prepare = |more: Value| {
+        let mut options = json!({ "id": session["id"] });
+        options.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        f.call("guided:prepare", options)
+    };
+    assert!(prepare(json!({ "entryId": 7 })).unwrap_err().starts_with("Back up the original"));
+    let manifest = PathBuf::from(session["metadata"].as_str().unwrap());
+    std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+    let user = json!({ "userId": "aabbccdd", "accountId": OWNER, "userInfo": {}, "registry": {} });
+    std::fs::write(&manifest, json!({ "format": "garlic-console-manifest", "version": 2, "consoleId": "AABBCCDDEEFF", "deviceInfo": [], "users": { "aabbccdd": user } }).to_string()).unwrap();
+    let original = PathBuf::from(session["assets"].as_str().unwrap()).join(OWNER).join(TITLE).join("sdimg_SLOT1");
+    std::fs::create_dir_all(original.parent().unwrap()).unwrap();
+    std::fs::write(&original, image(&save("sdimg_SLOT1", "mine"), OWNER)).unwrap();
+    let selection = |user: &str| json!({ "id": session["id"], "selection": { "libraryEntryId": garlic_core::layout::save_id(OWNER, TITLE), "titleId": TITLE, "userId": user } });
+    assert!(f.call("guided:backup", selection("11223344")).unwrap_err().contains("does not match"));
+    assert_eq!(f.call("guided:backup", selection("aabbccdd")).unwrap()["fileCount"], 1);
+    let upload = |host: &str| f.call("guided:upload", json!({ "id": session["id"], "options": { "hostId": host } }));
+    assert!(upload("AABBCCDDEEFF").unwrap_err().starts_with("Prepare the replacement"));
+
+    // From Save DB: each slot is signed for the account of the original.
+    f.orders.lock().unwrap().clear();
+    assert_eq!(prepare(json!({ "entryId": 7 })).unwrap()["slotCount"], 2);
+    let orders = f.orders.lock().unwrap().clone();
+    assert_eq!((orders.len(), orders[0].as_str()), (3, "key /api/v1/savedb/7/download?title_id=PPSA12345"));
+    assert!(orders[1..].iter().all(|order| order.starts_with("operation=encrypt&account_id=7766554433221100&platform=ps5")), "{orders:?}");
+    let root = Path::new(session["root"].as_str().unwrap());
+    let made = || files::entries(root).unwrap().into_iter().filter(|entry| entry.name.starts_with("replacement-")).map(|entry| entry.path.join("encrypted")).collect::<Vec<_>>();
+    assert_eq!(content(&files::read(made()[0].join("NEW")).unwrap()), (OWNER.into(), "shared two".into()));
+    assert_eq!(files::entries(made()[0].parent().unwrap()).unwrap().len(), 1, "only the files to send stay");
+    assert!(upload("112233445566").unwrap_err().starts_with("The receiving PS5 changed"));
+    assert!(f.host.calls("guided:event").iter().any(|event| event["message"] == "Encrypted save is ready."));
+
+    // A save of the person, still encrypted for another account.
+    let own = f.root.join("sdimg_OWN");
+    std::fs::write(&own, image(&save("sdimg_OWN", "own"), TARGET)).unwrap();
+    assert_eq!(prepare(json!({ "inputs": [own] })).unwrap()["slotCount"], 1);
+    assert_eq!(content(&files::read(&original).unwrap()).1, "mine");
+    assert!(prepare(json!({ "inputs": [own, f.root.join("a.zip")] })).unwrap_err().starts_with("Choose the ZIP by itself"));
+    std::fs::write(&original, "changed").unwrap();
+    std::fs::rename(&original, original.with_file_name("sdimg_OTHER")).unwrap();
+    assert!(prepare(json!({ "entryId": 7 })).unwrap_err().starts_with("The original backup has changed"));
 }

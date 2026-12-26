@@ -171,12 +171,11 @@ jobs:
           unzip -q "$tmp/xcodegen.zip" -d "$tmp"
           swift Scripts/GenerateAppIcon.swift
           "$tmp/xcodegen/bin/xcodegen" generate
-      - name: Calculate upstream validation build number
+      - name: Calculate the build number
         env:
           UPSTREAM_RELEASE: ${{ inputs.upstream_release }}
         run: |
           set -euo pipefail
-          offset="$(awk '$1 == "GARLIC_CI_BUILD_OFFSET:" {print $2}' project.yml)"
           version="$(awk '$1 == "MARKETING_VERSION:" {print $2}' project.yml)"
           if [[ "$UPSTREAM_RELEASE" == "true" ]]; then
             [[ "$GITHUB_REF" == refs/tags/v* ]]
@@ -185,10 +184,12 @@ jobs:
             # Apple bundle versions use three numeric components.
             if [[ "$version" =~ ^[0-9]+\.[0-9]+$ ]]; then version="$version.0"; fi
           fi
-          [[ "$offset" =~ ^[0-9]+$ && "$GITHUB_RUN_NUMBER" =~ ^[0-9]+$ ]]
           [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           echo "GARLIC_MARKETING_VERSION=$version" >> "$GITHUB_ENV"
-          echo "GARLIC_BUILD_NUMBER=$((offset + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          # The build number follows the version (0.4.31 -> 4310), so a newer version is
+          # always a higher build: AppBuildVersion(release:) in the app does the same.
+          IFS=. read -r major minor patch <<< "$version"
+          echo "GARLIC_BUILD_NUMBER=$(( (major * 10000 + minor * 100 + patch) * 10 ))" >> "$GITHUB_ENV"
       - name: Build device app without signing
         run: |
           xcodebuild -project GarlicTransferIOS.xcodeproj -scheme GarlicTransferIOS -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' ARCHS=arm64 MARKETING_VERSION="$GARLIC_MARKETING_VERSION" CURRENT_PROJECT_VERSION="$GARLIC_BUILD_NUMBER" GARLIC_BUILD_REPOSITORY="$GITHUB_REPOSITORY" build

@@ -6,7 +6,7 @@ use crate::cancel::{canceled, Cancel};
 use crate::error::{Error, Result};
 use crate::files;
 use crate::host::{Pick, Question};
-use crate::hosted::{self, worker_account, Order, Server};
+use crate::hosted::{self, sfo_account, Order, Server};
 use crate::i18n::t;
 use crate::js::{list, merge, Js};
 use crate::platform::{self, title_platform, Inspection};
@@ -117,7 +117,7 @@ impl Drop for Running<'_> {
 }
 
 /// The choices of the interface for one operation.
-struct Setup {
+pub(crate) struct Setup {
     remote: bool,
     server: Server,
     oracle: String,
@@ -128,10 +128,12 @@ struct Setup {
     keystone: Option<Vec<u8>>,
     /// Shown before each message, for one save of several.
     prefix: String,
+    /// Who follows the operation: the Encrypt / Decrypt page, or Guided Save.
+    channel: &'static str,
 }
 
 impl Setup {
-    fn read(options: &Value) -> Result<Self> {
+    pub(crate) fn read(options: &Value) -> Result<Self> {
         let target = options.key("targetTitleId").text().trim().to_uppercase();
         if !target.is_empty() && title_platform(&target) != Some("ps5") {
             bail!("Enter the target PPSA as PPSA followed by five digits.");
@@ -140,7 +142,7 @@ impl Setup {
         let setup = Self { remote: *options.key("useRemoteOracle") != Value::Bool(false),
             server: Server { address: text("serverUrl"), key: text("workerKey"), proxy: text("proxyUrl") }, oracle: text("oracleHost"),
             account: text("accountId").to_lowercase(), current: *options.key("useCurrentAccount") == Value::Bool(true), target,
-            keystone: workspace::keystone(options.key("replacementKeystone"))?, prefix: String::new() };
+            keystone: workspace::keystone(options.key("replacementKeystone"))?, prefix: String::new(), channel: "save-editor:event" };
         if setup.remote && setup.target.is_empty() != setup.keystone.is_none() {
             bail!("Choose a target PPSA and the destination region's PS5 keystone before using GarlicWorker ReRegion.");
         }
@@ -148,6 +150,10 @@ impl Setup {
             bail!("enter a valid local oracle IP in Settings");
         }
         Ok(setup)
+    }
+
+    pub(crate) fn on(self, channel: &'static str) -> Self {
+        Self { channel, ..self }
     }
 
     /// Without the change of region: for the first half of a resign.
@@ -171,7 +177,7 @@ fn need_account(account: &str) -> Result<()> {
     Ok(())
 }
 
-struct Decrypted { folder: Arc<Folder>, workspace: PathBuf, platform: &'static str, job: String }
+pub(crate) struct Decrypted { folder: Arc<Folder>, pub(crate) workspace: PathBuf, platform: &'static str, job: String }
 
 /// The names of a chosen group of saves, from the interface.
 struct Chosen { selections: Vec<(Selection, Inspection, String)>, originals: Vec<Original>, title: String, platform: &'static str, count: usize, separate: bool }
@@ -203,7 +209,7 @@ fn check_encrypted_name(name: &str) -> Result<()> {
 }
 
 /// The image of a result ZIP, and its key for a PS4 save.
-fn encrypted_result(folder: &Path, platform: &str) -> Result<(PathBuf, Option<PathBuf>)> {
+pub(crate) fn encrypted_result(folder: &Path, platform: &str) -> Result<(PathBuf, Option<PathBuf>)> {
     let entries = files::entries(folder)?;
     if entries.iter().any(|entry| !entry.file) {
         bail!("The worker result contains linked files, folders or special paths.");
@@ -225,12 +231,16 @@ fn encrypted_result(folder: &Path, platform: &str) -> Result<(PathBuf, Option<Pa
 }
 
 impl App {
+    fn emit_for(&self, setup: &Setup, kind: &str, detail: Value) {
+        self.host.emit(setup.channel, merge(&json!({ "type": kind }), detail));
+    }
+
     fn emit_editor(&self, kind: &str, detail: Value) {
         self.host.emit("save-editor:event", merge(&json!({ "type": kind }), detail));
     }
 
     /// One save operation at a time, that Cancel can stop.
-    fn operation(&self, finishing: Option<&str>, action: impl FnOnce(&Cancel) -> Result) -> Result {
+    pub(crate) fn operation(&self, finishing: Option<&str>, action: impl FnOnce(&Cancel) -> Result) -> Result {
         if self.editor.closing.load(std::sync::atomic::Ordering::SeqCst) {
             bail!("GarlicTransfer is closing.");
         }
@@ -248,13 +258,13 @@ impl App {
         if cancel.stopped() && result.is_err() { Err(canceled()) } else { result }
     }
 
-    fn zip(&self, cancel: &Cancel, command: &str, paths: &[&Path]) -> Result {
+    pub(crate) fn zip(&self, cancel: &Cancel, command: &str, paths: &[&Path]) -> Result {
         let paths: Vec<String> = paths.iter().map(files::text).collect();
         self.python.zip(&std::iter::once(command).chain(paths.iter().map(String::as_str)).collect::<Vec<_>>(), cancel)
     }
 
     fn tell(&self, setup: &Setup, message: impl AsRef<str>) {
-        self.emit_editor("status", json!({ "message": format!("{}{}", setup.prefix, message.as_ref()) }));
+        self.emit_for(setup, "status", json!({ "message": format!("{}{}", setup.prefix, message.as_ref()) }));
     }
 
     fn authorized(&self, setup: &Setup) -> Result<()> {
@@ -271,11 +281,11 @@ impl App {
         let emit = |kind: &str, detail: Value| {
             let message = detail.key("message").text();
             let detail = if message.is_empty() { detail } else { json!({ "message": format!("{}{message}", setup.prefix) }) };
-            self.emit_editor(kind, detail);
+            self.emit_for(setup, kind, detail);
         };
         if setup.remote {
             self.tell(setup, format!("Uploading {}…", if operation == "decrypt" { "encrypted save" } else { "save files" }));
-            let account = if operation == "decrypt" { String::new() } else { worker_account(account, platform) };
+            let account = if operation == "decrypt" { String::new() } else { sfo_account(account) };
             // GarlicSaves refuses a file above 64 MB as it is, but takes the
             // same save in a stored ZIP.
             let mut packed = Vec::new();
@@ -299,7 +309,8 @@ impl App {
         self.tell(setup, "Connecting to the local PS5 save helper…");
         let (app, host) = (self.arc(), setup.oracle.clone());
         cancel.wait(move || app.helper.ensure_saves(&host))?;
-        let mut params = if operation == "decrypt" { json!({ "include_sce_sys": true }) } else { json!({ "account_id": worker_account(account, platform) }) };
+        // The PS4 helper of the PS5 turns the account around itself.
+        let mut params = if operation == "decrypt" { json!({ "include_sce_sys": true }) } else { json!({ "account_id": if platform == "ps4" { account.into() } else { sfo_account(account) } }) };
         if let Some(name) = name {
             params["savename"] = name.into();
         }
@@ -314,7 +325,7 @@ impl App {
         Ok(id)
     }
 
-    fn decrypt(&self, setup: &Setup, inputs: &[PathBuf], inspected: Option<&'static str>, hint: &str, cancel: &Cancel) -> Result<Decrypted> {
+    pub(crate) fn decrypt(&self, setup: &Setup, inputs: &[PathBuf], inspected: Option<&'static str>, hint: &str, cancel: &Cancel) -> Result<Decrypted> {
         self.authorized(setup)?;
         self.tell(setup, "Preparing decrypt…");
         let hinted = title_platform(hint);
@@ -339,7 +350,7 @@ impl App {
     }
 
     /// Encrypts a workspace of one save, or of several, into one ZIP.
-    fn encrypt(&self, setup: &Setup, workspace: &Path, name: Option<&str>, output: &Path, single: bool, cancel: &Cancel) -> Result {
+    pub(crate) fn encrypt(&self, setup: &Setup, workspace: &Path, name: Option<&str>, output: &Path, single: bool, cancel: &Cancel) -> Result {
         self.authorized(setup)?;
         workspace::require_writable(output)?;
         self.tell(setup, "Preparing encrypt…");

@@ -13,8 +13,8 @@ public enum AppDistribution:Equatable,Sendable {
     public static func resolve(repository:String?,sourceNotice:String?=nil)->Self {
         func identify(_ repository:String)->Self {
             switch repository.lowercased() {
-            case "jxz4y/garlictransfer-ios":return .standalone
-            case "earthonion/garlictransfer":return .upstream
+            // The releases of GarlicTransfer carry this app and its updates.
+            case "earthonion/garlictransfer":return .standalone
             default:return .unknown
             }
         }
@@ -42,6 +42,15 @@ public struct AppBuildVersion:Comparable,Sendable {
         guard parts.count==3,numbers.count==3,build>0 else{return nil}
         self.version=numbers.map(String.init).joined(separator:".")
         self.components=numbers;self.build=build
+    }
+    /// The build number of a release follows its version (0.6.4 is 6040), so a
+    /// release list tells it without opening the IPA. Keep it in step with
+    /// project.yml: the release workflow checks both.
+    public init?(release version:String) {
+        let parts=version.split(separator:".",omittingEmptySubsequences:false).compactMap{Int($0)}
+        guard parts.count==3,parts.allSatisfy({(0...99).contains($0)}) else{return nil}
+        self.init(version:version,build:(parts[0]*10000+parts[1]*100+parts[2])*10)
+        guard self.version==version else{return nil}
     }
     public init?(artifact:String) {
         let prefix="GarlicTransfer-iOS-prototype-unsigned-v"
@@ -93,10 +102,10 @@ public struct AvailableAppBuild:Sendable {
         isActionsArtifact ? version.build > installed.build : version > installed
     }
     public var page:URL {
-        if isActionsArtifact {return URL(string:"https://github.com/jxz4y/GarlicTransfer-iOS/actions/runs/\(runID)")!}
-        return URL(string:"https://github.com/jxz4y/GarlicTransfer-iOS/releases/tag/\(tag)")!
+        if isActionsArtifact {return URL(string:"https://github.com/earthonion/GarlicTransfer/actions/runs/\(runID)")!}
+        return URL(string:"https://github.com/earthonion/GarlicTransfer/releases/tag/\(tag)")!
     }
-    public var downloadURL:URL {URL(string:"https://github.com/jxz4y/GarlicTransfer-iOS/releases/download/\(tag)/\(assetName)")!}
+    public var downloadURL:URL {URL(string:"https://github.com/earthonion/GarlicTransfer/releases/download/\(tag)/\(assetName)")!}
 }
 /// Input must come from the public update check.
 public struct PublicUpdateNotice:Identifiable,Sendable {
@@ -147,7 +156,7 @@ public enum AppUpdateCheck {
         }
         switch status {
         case 401:return "GitHub token rejected (HTTP 401). Replace the invalid or expired token."
-        case 403:return "GitHub access forbidden (HTTP 403, \(stage)). Grant Actions read-only permission for jxz4y/GarlicTransfer-iOS."
+        case 403:return "GitHub access forbidden (HTTP 403, \(stage)). Grant Actions read-only permission for earthonion/GarlicTransfer."
         case 404:return "GitHub resource not found or private access denied (HTTP 404, \(stage)). Verify the token's resource owner, selected repository and Actions read permission."
         default:return "Update check failed (GitHub HTTP \(status), \(stage))."
         }
@@ -173,6 +182,22 @@ public enum AppUpdateCheck {
                 $0.range(of:#"(?i)(?<![a-z])(alpha|beta)(?![a-z])"#,options:.regularExpression) != nil
             }
         }
+    }
+    /// The releases of this project hold every platform, with one tag "v0.6.4".
+    /// GitHub gives the size and the SHA-256 of the IPA: both are checked after
+    /// the download.
+    static func latestProjectBuild(_ data:Data)throws->AvailableAppBuild? {
+        guard data.count<=4*1024*1024 else{throw WorkerError.invalid("Update list too large.")}
+        var best:AvailableAppBuild?
+        for release in try JSONDecoder().decode([Release].self,from:data) where !release.draft && !release.isPrerelease && release.tag_name.hasPrefix("v") {
+            guard let version=AppBuildVersion(release:String(release.tag_name.dropFirst())),best.map({$0.version<version}) ?? true else{continue}
+            let name="GarlicTransfer-iOS-\(version.version).ipa"
+            let assets=release.assets.filter{$0.name==name && $0.state=="uploaded" && $0.id>0 && $0.size>0 && $0.size<=128*1024*1024}
+            guard assets.count==1,let asset=assets.first,let digest=asset.digest?.lowercased(),
+                  digest.range(of:"^sha256:[0-9a-f]{64}$",options:.regularExpression) != nil else{continue}
+            best=AvailableAppBuild(version:version,runID:asset.id,artifactID:asset.id,digest:digest,size:asset.size,assetName:name,tag:release.tag_name)
+        }
+        return best
     }
     /// Only accept release assets generated after the pre-public cleanup.
     static func latestPublicBuild(_ data:Data,trustedSigningKeys:[Data]?=nil)throws->AvailableAppBuild? {
@@ -297,7 +322,7 @@ public enum AppUpdateCheck {
         #if canImport(CryptoKit)
         guard let digest=build.digest else{return false}
         // Keep the exact ASCII field order and final newline in sync with UpdateSigning.py.
-        let fields=["garlictransfer-ios-update-v1","jxz4y/GarlicTransfer-iOS","dev.garlictransfer.ios",build.tag,
+        let fields=["garlictransfer-ios-update-v1","earthonion/GarlicTransfer","dev.garlictransfer.ios",build.tag,
                     build.version.version,String(build.version.build),String(build.runID),source,build.assetName,
                     String(build.size),String(digest.dropFirst("sha256:".count))]
         let message=Data((fields.joined(separator:"\n")+"\n").utf8)
@@ -316,7 +341,7 @@ public enum AppUpdateCheck {
         config.urlCache=nil;config.httpCookieStorage=nil;config.httpShouldSetCookies=false;config.urlCredentialStorage=nil
         let session=URLSession(configuration:config,delegate:NoUpdateRedirect(),delegateQueue:nil)
         defer{session.finishTasksAndInvalidate()}
-        var req=URLRequest(url:URL(string:"https://api.github.com/repos/jxz4y/GarlicTransfer-iOS/releases?per_page=30")!)
+        var req=URLRequest(url:URL(string:"https://api.github.com/repos/earthonion/GarlicTransfer/releases?per_page=30")!)
         req.setValue("application/vnd.github+json",forHTTPHeaderField:"Accept")
         req.setValue("2022-11-28",forHTTPHeaderField:"X-GitHub-Api-Version")
         let (data,response)=try await session.data(for:req)
@@ -326,7 +351,7 @@ public enum AppUpdateCheck {
             throw WorkerError.invalid("GitHub rate limit reached. Try again later.")
         }
         guard http.statusCode==200 else{throw WorkerError.invalid("Public update check failed (HTTP \(http.statusCode)).")}
-        return try latestPublicBuild(data)
+        return try latestProjectBuild(data)
     }
 }
 
@@ -371,7 +396,7 @@ public struct PreparedPublicUpdate:Equatable,Sendable {
         let fields=text.dropLast().components(separatedBy:"\n")
         func matches(_ value:String,_ pattern:String)->Bool {value.range(of:pattern,options:.regularExpression) != nil}
         guard fields.count==11,fields[0]=="garlictransfer-ios-update-v1",
-              fields[1]=="jxz4y/GarlicTransfer-iOS",fields[2]=="dev.garlictransfer.ios",
+              fields[1]=="earthonion/GarlicTransfer",fields[2]=="dev.garlictransfer.ios",
               let build=Int(fields[5]),build>=108,build<=999999999,String(build)==fields[5],
               let version=AppBuildVersion(version:fields[4],build:build),version.version==fields[4],fields[4].utf8.count<=29,
               let run=Int64(fields[6]),run>0,String(run)==fields[6],
@@ -401,7 +426,7 @@ public struct PreparedPublicUpdate:Equatable,Sendable {
               let data=try? Data(contentsOf:file) else{return false}
         return verifies(signature:signature,keys:AppUpdateCheck.updateSigningKeys(data))
     }
-    public var runPage:URL {URL(string:"https://github.com/jxz4y/GarlicTransfer-iOS/actions/runs/\(runID)")!}
+    public var runPage:URL {URL(string:"https://github.com/earthonion/GarlicTransfer/actions/runs/\(runID)")!}
 }
 
 /// A successful read-only check is useful only for the exact prepared
@@ -428,7 +453,7 @@ public enum ActionsBuildChannel:String,Hashable,Sendable {
 
 /// Optional authenticated Actions channel. The token is only used on api.github.com.
 public enum ActionsUpdateCheck {
-    private static let repo="jxz4y/GarlicTransfer-iOS"
+    private static let repo="earthonion/GarlicTransfer"
     private struct Runs:Decodable {
         struct Run:Decodable {
             struct Repository:Decodable {let full_name:String}

@@ -55,6 +55,7 @@ pub struct App {
     pub(crate) storage: Mutex<()>,
     pub(crate) storage_count: AtomicUsize,
     pub(crate) editor: crate::editor::State,
+    pub(crate) guided: crate::guided::Sessions,
     pub(crate) watching_garlic: AtomicBool,
     busy: Mutex<Vec<&'static str>>,
     me: Weak<App>,
@@ -111,7 +112,7 @@ impl App {
                 watch: Watch::new(host.clone(), History::new(places.data.join("transfer-history.json"))),
                 pairing: Mutex::new(Pairing { remember: *loaded.key("rememberPairing") != Value::Bool(false), pending: None, session: None }),
                 editor: crate::editor::State::new(temp.root.join("save-editor")),
-                garlic: garlic::Status::default(), active: Mutex::default(), storage: Mutex::default(), storage_count: AtomicUsize::new(0),
+                guided: Mutex::default(), garlic: garlic::Status::default(), active: Mutex::default(), storage: Mutex::default(), storage_count: AtomicUsize::new(0),
                 watching_garlic: AtomicBool::new(false), busy: Mutex::default(), me: me.clone(), places, host, settings, temp,
             }
         })
@@ -370,6 +371,7 @@ impl App {
         match group {
             "transfer" | "upload" | "local" | "storage" | "dialog" => self.transfer_command(command, first, second),
             "save-editor" => self.editor_command(name, first),
+            "guided" => self.guided_command(name, first),
             "updates" | "windows" | "device" | "support" | "help" | "network" | "local-oracle" | "garlic" | "priority" | "history" => self.extra_command(command, args),
             "skins" => {
                 let bundled = self.places.resources.join("data/skins");

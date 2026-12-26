@@ -123,7 +123,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 serverUrl = serverUrl.trim(),
                 workerKey = workerKey.trim(),
                 oracleHost = oracleHost.trim(),
-                oraclePort = oraclePort.trim().toIntOrNull() ?: 9022,
+                oraclePort = oraclePort.trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 9022,
                 hardware = hardware.trim().toIntOrNull()?.coerceIn(0, 3) ?: 0,
                 preferIpv6 = preferIpv6,
                 pairWaitMinutes = pairWaitMinutes,
@@ -252,7 +252,7 @@ private fun SettingsField(
         value = value,
         onValueChange = onChange,
         modifier = Modifier.fillMaxWidth(),
-        label = { Text(label) },
+        label = { Text(label, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         singleLine = true,
         enabled = enabled,
         textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
@@ -273,8 +273,11 @@ private fun SettingsToggle(label: String, checked: Boolean, onChange: (Boolean) 
 private fun AuthorizationBlock(vm: SettingsViewModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val open: (String) -> Unit = { link ->
-        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link))
-            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        // A phone without a browser: the code and the site stay on the screen.
+        runCatching {
+            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link))
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure { vm.authMessage = link }
     }
     val pending = vm.authCode
     androidx.compose.foundation.layout.Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

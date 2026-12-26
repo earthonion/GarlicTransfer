@@ -9,8 +9,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
+import com.garlictransfer.android.root.PortLease
 import com.garlictransfer.android.ui.GarlicApp
 import com.topjohnwu.superuser.Shell
+import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -26,6 +28,8 @@ class MainActivity : ComponentActivity() {
         // (top bar, navigation bar) keeps the content clear of them.
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Ports a killed app left open with root (never asks for root by itself).
+        if (savedInstanceState == null) thread(name = "gt-ports") { runCatching { PortLease.cleanUp(applicationContext) } }
         setContent {
             GarlicApp()
             if (Build.VERSION.SDK_INT >= 33) {

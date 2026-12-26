@@ -1342,7 +1342,12 @@ struct Item: Codable, QueueSubmissionEntry {
                 recovered.append(file)
             }
         }
-        downloadedFiles=recovered
+        // Ambiguous IDs cannot identify a single source for upload or deletion.
+        // Keep all underlying files and omit every conflicting record.
+        downloadedFiles=PublishedSave.unambiguous(recovered)
+        if downloadedFiles.count != recovered.count {
+            recordLog("Files","Duplicate download identifiers found. Conflicting files were preserved and excluded from selection.")
+        }
     }
     @Published var pairingStatus = "" { didSet { recordLog("Pairing",pairingStatus) } }
     @Published var items: [Item] = []
@@ -1395,10 +1400,6 @@ struct Item: Codable, QueueSubmissionEntry {
         guard !busy else{return}
         manualProcessingMode=nil
         UserDefaults.standard.removeObject(forKey:"queueProcessingMode")
-    }
-    private var submissionRetryDate:Date {
-        get {Date(timeIntervalSince1970:UserDefaults.standard.double(forKey:"workerSubmissionRetryDate"))}
-        set {UserDefaults.standard.set(newValue.timeIntervalSince1970,forKey:"workerSubmissionRetryDate")}
     }
     func queueMessage(_ item:Item,privateMode:Bool=false)->String {
         if let message=queueMessages[item.id] {return message.text(privateMode:privateMode)}
@@ -2168,15 +2169,13 @@ struct Item: Codable, QueueSubmissionEntry {
         }
         do {
             try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.protectionKey:FileProtectionType.completeUntilFirstUserAuthentication])
-            if FileManager.default.fileExists(atPath:checkpoint.path) {
-                items=try JSONDecoder().decode([Item].self,from:Data(contentsOf:checkpoint))
-                if FileManager.default.fileExists(atPath:acceptanceReceipt.path) {
-                    let receipt=try JSONDecoder().decode(QueueSubmissionCheckpoint.Acceptance.self,from:Data(contentsOf:acceptanceReceipt))
-                    if let recovered=try receipt.applying(to:items) {
-                        items=recovered
-                        acceptanceNeedsCheckpoint=true
-                    }
-                }
+            let fm=FileManager.default
+            let saved=fm.fileExists(atPath:checkpoint.path) ? try JSONDecoder().decode([Item].self,from:Data(contentsOf:checkpoint)) : nil
+            let receipt=fm.fileExists(atPath:acceptanceReceipt.path) ? try JSONDecoder().decode(QueueSubmissionCheckpoint.Acceptance.self,from:Data(contentsOf:acceptanceReceipt)) : nil
+            let restored=try QueueSubmissionCheckpoint.restore(saved,receipt:receipt)
+            items=restored.items
+            acceptanceNeedsCheckpoint=restored.needsCheckpoint
+            if saved != nil {
                 QueueResultCommit.removeUnreferenced(in:directory,ids:items.map(\.id),outputs:Set(items.compactMap(\.output)))
             }
         } catch { status = "Cannot read queue: \(error.localizedDescription)"; queueAvailable = false }
@@ -2192,8 +2191,10 @@ struct Item: Codable, QueueSubmissionEntry {
         // Staging never contains the sole copy of a queued save or accepted job.
         try? FileManager.default.removeItem(at:saveIOStagingRoot)
         try? FileManager.default.removeItem(at:directory.appendingPathComponent("UploadStaging",isDirectory:true))
-        restoreDownloadedFiles()
         let defaults=UserDefaults.standard
+        // Shared GarlicSaves cooldowns live in WorkerAPILimits now. Drop the
+        // old app-level copy so a stale wait cannot block the queue.
+        defaults.removeObject(forKey:"workerSubmissionRetryDate")
         if let cached=defaults.string(forKey:"lastPS5HostID"),ConsoleInfo.isTransferSource(hostID:cached) {
             // Recover from an earlier build selecting the desktop source.
             // Do not delete any Keychain approvals or downloaded saves.
@@ -2220,6 +2221,7 @@ struct Item: Codable, QueueSubmissionEntry {
             activityLogNeedsPersist = !oldUploads.isEmpty
         }
         pruneActivityLogs()
+        restoreDownloadedFiles()
         recordLog("App","Opened")
         checkpointRevokedJobsIfIdle()
     }
@@ -2854,11 +2856,11 @@ struct Item: Codable, QueueSubmissionEntry {
         }
     }
     private func waitForSubmissionWindow() async throws {
-        let seconds=submissionRetryDate.timeIntervalSinceNow
+        let seconds=await api.submissionCooldownRemaining()
         guard seconds>0 else{return}
-        // Longer server cooldowns remain recorded; don't keep an app task
-        // alive indefinitely or retry before the server's requested time.
-        guard seconds<=RetryPolicy.maxActiveWait else{throw WorkerError.invalid("GarlicSaves rate limit, resume after the server cooldown.")}
+        // Longer server cooldowns stay on the shared timer; don't keep an app
+        // task alive indefinitely or retry before the server's requested time.
+        guard seconds<=RetryPolicy.maxActiveWait else{throw WorkerError.invalid("GarlicSaves limit reached. Your saves are kept. Try again in \(Int((seconds/60).rounded(.up))) min.")}
         status="GarlicSaves rate limit, waiting \(Int(seconds.rounded(.up))) seconds…"
         try await Task.sleep(for:.seconds(seconds))
         try Task.checkCancellation()
@@ -2990,7 +2992,6 @@ struct Item: Codable, QueueSubmissionEntry {
                 await self?.reportQueueItem(id,message)
             })
         } catch let error as WorkerSubmissionRateLimit {
-            submissionRetryDate=Date().addingTimeInterval(error.retryAfter)
             try resetSubmission()
             reportQueueItem(id,"Waiting for rate limit")
             throw error
@@ -3457,13 +3458,17 @@ struct Item: Codable, QueueSubmissionEntry {
             // Remove tracked public copies before dropping their private
             // references. If a copy cannot be safely identified or removed,
             // retain the app entries so the user can resolve it and retry.
-            for item in removed where item.phase=="done" {
-                try await publicLibrary.deleteResult(id:item.id,operation:item.operation.rawValue,label:item.filename,gameGroup:decryptedGroup(item))
-            }
-            for file in originals {
-                let source=downloadedURL(file)
-                let batch=source.deletingLastPathComponent().lastPathComponent
-                try await publicLibrary.deleteDownload(id:file.id,source:source,filename:file.name,game:file.gameName,titleID:file.title,owner:file.displayOwner,batch:batch)
+            // Check every linked copy first. Repeat checks at deletion because
+            // Files may have changed while the actor was suspended.
+            for validateOnly in [true,false] {
+                for item in removed where item.phase=="done" {
+                    try await publicLibrary.deleteResult(id:item.id,operation:item.operation.rawValue,label:item.filename,gameGroup:decryptedGroup(item),validateOnly:validateOnly)
+                }
+                for file in originals {
+                    let source=downloadedURL(file)
+                    let batch=source.deletingLastPathComponent().lastPathComponent
+                    try await publicLibrary.deleteDownload(id:file.id,source:source,filename:file.name,game:file.gameName,titleID:file.title,owner:file.displayOwner,batch:batch,validateOnly:validateOnly)
+                }
             }
             let previous=items
             items.removeAll{removeIDs.contains($0.id)}
@@ -5737,7 +5742,7 @@ private enum MobileTab: Hashable { case home, saves, activity, settings }
             }
             Section("Developer contact") {
                 Text("Contact the iOS maintainer through GitHub. Do not include saves, account IDs, credentials or other private data in public reports.")
-                Link("GarlicTransfer iOS GitHub",destination:URL(string:"https://github.com/jxz4y/GarlicTransfer-iOS")!)
+                Link("GarlicTransfer iOS GitHub",destination:URL(string:"https://github.com/earthonion/GarlicTransfer")!)
                 NavigationLink {
                     LegalDocumentView(document:"SECURITY",title:"Security policy")
                 } label:{Label("Security policy",systemImage:"lock.shield")}
@@ -5756,9 +5761,9 @@ private enum MobileTab: Hashable { case home, saves, activity, settings }
                             Text("Original project and contributors").garlicFont(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    Link(destination:URL(string:"https://github.com/jxz4y/GarlicTransfer-iOS")!) {
+                    Link(destination:URL(string:"https://github.com/jxzvyy/GarlicTransfer-iOS")!) {
                         VStack(alignment:.leading,spacing:4) {
-                            Text("GarlicTransfer iOS · jxz4y")
+                            Text("GarlicTransfer iOS · jxzvyy")
                             Text("Standalone iOS development").garlicFont(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -5792,8 +5797,8 @@ private enum MobileTab: Hashable { case home, saves, activity, settings }
                     Text("Sony, PlayStation and PS5 are trademarks of their respective owners. This is an unofficial project.").garlicFont(.footnote).foregroundStyle(.secondary)
                 }
                 Section("Licenses") {
-                    Link("Third-party notices",destination:URL(string:"https://github.com/jxz4y/GarlicTransfer-iOS/blob/main/THIRD_PARTY_NOTICES.md")!)
-                    Link("GPL-3.0 license",destination:URL(string:"https://github.com/jxz4y/GarlicTransfer-iOS/blob/main/LICENSE")!)
+                    Link("Third-party notices",destination:URL(string:"https://github.com/earthonion/GarlicTransfer/blob/main/ios/THIRD_PARTY_NOTICES.md")!)
+                    Link("GPL-3.0 license",destination:URL(string:"https://github.com/earthonion/GarlicTransfer/blob/main/ios/LICENSE")!)
                 }
             }.listRowBackground(usesCustomSurfaces ? surface : nil)
         }.listStyle(.insetGrouped)
@@ -5815,7 +5820,7 @@ private enum MobileTab: Hashable { case home, saves, activity, settings }
                     }
                 } header:{settingsHeader("Original project")}
                 Section {
-                    Link(destination:URL(string:"https://github.com/jxz4y/GarlicTransfer-iOS")!) {
+                    Link(destination:URL(string:"https://github.com/earthonion/GarlicTransfer")!) {
                         settingsRow("GarlicTransfer iOS GitHub",symbol:UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone",external:true)
                     }
                     Link(destination:URL(string:"https://ko-fi.com/jxzvy")!) {

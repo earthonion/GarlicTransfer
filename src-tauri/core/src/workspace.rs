@@ -116,7 +116,7 @@ fn metadata_file(path: &Path, limit: u64) -> Result<Vec<u8>> {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Sfo { pub account: String, pub title: String }
+pub struct Sfo { pub account: String, pub title: String, pub directory: String }
 
 struct Field { name: Vec<u8>, start: usize, length: usize, capacity: usize, format: u16 }
 
@@ -170,7 +170,9 @@ fn parse_sfo(data: &[u8]) -> Result<Sfo> {
     let account = fields.iter().find(|field| field.name == b"ACCOUNT_ID" && field.length == 8)
         .ok_or_else(|| Error::new("param.sfo has no valid ACCOUNT_ID"))?;
     let account = u64::from_le_bytes(data[account.start..account.start + 8].try_into().unwrap());
-    Ok(Sfo { account: format!("{account:016x}"), title: title_of(data, &fields).ok_or_else(|| Error::new("invalid param.sfo"))? })
+    let directory = fields.iter().find(|field| field.name == b"SAVEDATA_DIRECTORY" && field.format == 0x0204)
+        .map(|field| String::from_utf8_lossy(&data[field.start..field.start + field.length]).trim_end_matches('\0').to_string());
+    Ok(Sfo { directory: directory.unwrap_or_default(), account: format!("{account:016x}"), title: title_of(data, &fields).ok_or_else(|| Error::new("invalid param.sfo"))? })
 }
 
 pub fn read_sfo(path: &Path) -> Result<Sfo> {
@@ -278,7 +280,17 @@ fn check_chives(metadata: &Value) -> Result<()> {
 }
 
 pub fn read_chives(path: &Path) -> Result {
-    parse_chives(&metadata_file(path, 262_144)?)
+    let data = metadata_file(path, 262_144)?;
+    // GarlicSaves can end an ownership path with a slash ("sce_sys/"), which it
+    // then refuses itself: the file is corrected.
+    static SLASH: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let slash = SLASH.get_or_init(|| regex::Regex::new(r#"("path"\s*:\s*"(?:[^"\\]|\\.)*?[^"\\/])/+""#).unwrap());
+    let text = String::from_utf8_lossy(&data);
+    if let std::borrow::Cow::Owned(fixed) = slash.replace_all(&text, "$1\"") {
+        files::write_atomic(path, fixed.as_bytes())?;
+        return parse_chives(fixed.as_bytes());
+    }
+    parse_chives(&data)
 }
 
 #[derive(Debug, Clone)]
@@ -887,7 +899,7 @@ pub mod tests {
 
     /// A param.sfo with an account, a title and a text that names the title.
     pub fn sfo(account: u64, title: &str) -> Vec<u8> {
-        let values: [(&str, u16, Vec<u8>); 3] = [("ACCOUNT_ID", 4, account.to_le_bytes().to_vec()),
+        let values: [(&str, u16, Vec<u8>); 4] = [("SAVEDATA_DIRECTORY", 0x0204, b"DATA00\0".to_vec()), ("ACCOUNT_ID", 4, account.to_le_bytes().to_vec()),
             ("DETAIL", 0x0204, format!("{title}-save\0").into_bytes()), ("TITLE_ID", 0x0204, format!("{title}\0").into_bytes())];
         let (mut table, mut keys, mut data) = (Vec::new(), Vec::new(), Vec::new());
         for (name, format, value) in &values {
@@ -982,7 +994,14 @@ pub mod tests {
         let root = folder("garlic-region-");
         save_folder(&root.join("save"), "PPSA01234", "SAVE");
         let copy = prepare_region(&root.join("save"), &root.join("copy"), "PPSA04321", Some(&[2; 96]), &Cancel::default()).unwrap();
-        assert_eq!(read_sfo(&copy.join("sce_sys/param.sfo")).unwrap().title, "PPSA04321");
+        let sfo = read_sfo(&copy.join("sce_sys/param.sfo")).unwrap();
+        assert_eq!((sfo.title.as_str(), sfo.directory.as_str()), ("PPSA04321", "DATA00"));
+        // An ownership path that ends with a slash is corrected in the file.
+        let (chives, mut owned) = (copy.join("chives.json"), files::json(copy.join("chives.json")).unwrap());
+        owned["ownership"] = json!([{ "path": "sce_sys/", "uid": 1, "gid": 1, "mode": 511 }]);
+        std::fs::write(&chives, owned.to_string()).unwrap();
+        assert_eq!(read_chives(&chives).unwrap()["ownership"][0]["path"], "sce_sys");
+        assert!(!files::read_text(&chives).unwrap().contains("sce_sys/"));
         assert!(String::from_utf8_lossy(&files::read(copy.join("sce_sys/param.sfo")).unwrap()).contains("PPSA04321-save"));
         assert_eq!(read_chives(&copy.join("chives.json")).unwrap()["title_id"], "PPSA04321");
         assert_eq!(files::read(copy.join("sce_sys/keystone")).unwrap(), [2; 96]);

@@ -5,7 +5,7 @@ final class AppUpdateErrorTests:XCTestCase {
     func testPublicReleaseDispatchRequest()throws {
         for type in [PublicReleaseType.stable,.prerelease] {
             let request=try ActionsUpdateCheck.publicReleaseRequest(type,token:"test-token")
-            XCTAssertEqual(request.url?.absoluteString,"https://api.github.com/repos/jxz4y/GarlicTransfer-iOS/actions/workflows/ios.yml/dispatches")
+            XCTAssertEqual(request.url?.absoluteString,"https://api.github.com/repos/earthonion/GarlicTransfer/actions/workflows/ios.yml/dispatches")
             XCTAssertEqual(request.httpMethod,"POST")
             XCTAssertEqual(request.value(forHTTPHeaderField:"Authorization"),"Bearer test-token")
             let body=try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String:Any])
@@ -17,7 +17,7 @@ final class AppUpdateErrorTests:XCTestCase {
     }
     func testPublishingPermissionProbeCannotPublish()throws {
         let request=try ActionsUpdateCheck.publishingPermissionRequest(token:"test-token")
-        XCTAssertEqual(request.url?.absoluteString,"https://api.github.com/repos/jxz4y/GarlicTransfer-iOS/actions/workflows/publishing-permission.yml/dispatches")
+        XCTAssertEqual(request.url?.absoluteString,"https://api.github.com/repos/earthonion/GarlicTransfer/actions/workflows/publishing-permission.yml/dispatches")
         XCTAssertEqual(request.httpMethod,"POST")
         XCTAssertEqual(request.value(forHTTPHeaderField:"Authorization"),"Bearer test-token")
         let body=try XCTUnwrap(JSONSerialization.jsonObject(with:XCTUnwrap(request.httpBody)) as? [String:Any])

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="build/icons/256x256.png" width="128" height="128" alt="GarlicTransfer">
+<img src="../docs/images/icon.svg" width="128" height="128" alt="GarlicTransfer">
 
 # GarlicTransfer
 
@@ -15,11 +15,11 @@
 [![Linux](https://img.shields.io/badge/Linux-FCC624?style=flat-square&logo=linux&logoColor=black)](https://github.com/earthonion/GarlicTransfer/releases/latest)
 [![Android](https://img.shields.io/badge/Android-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/earthonion/GarlicTransfer/releases/latest)
 [![iOS](https://img.shields.io/badge/iOS%20%2F%20iPadOS-007AFF?style=flat-square&logo=apple&logoColor=white)](#ios--ipados)
-[![License: GPL-3.0](https://img.shields.io/github/license/earthonion/GarlicTransfer?style=flat-square&color=blue)](LICENSE)
+[![License: GPL-3.0](https://img.shields.io/github/license/earthonion/GarlicTransfer?style=flat-square&color=blue)](../LICENSE)
 
 <a href="https://github.com/earthonion/GarlicTransfer/releases/latest"><strong>下载</strong></a> · <a href="https://github.com/earthonion/GarlicTransfer/issues/new">报告问题</a> · <a href="https://garlicsaves.com">GarlicSaves</a> · <a href="https://ko-fi.com/earthonion">支持作者</a>
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+[English](../README.md) | [简体中文](README.zh-CN.md) | [Português (Brasil)](README.pt-BR.md)
 
 </div>
 
@@ -42,15 +42,25 @@ GarlicTransfer 是基于 Tauri v2（Rust 与 TypeScript）的 PS5 存档传输�
 
 主机到电脑的下载流程已在 13.60 固件上使用过。在一台 14.22 主机上，使用十进制 PSN 账号 ID，从主界面浏览并下载存档列表也已成功。账号 ID 可手动输入，或从标准 PS4 USB 备份目录读取。数据传输菜单的一次性配对方案仍属实验功能：监听器已有协议测试，但尚未完成真实 PS5 的完整配对验证。其他固件使用推断的主版本映射，尚未验证。
 
+## 引导式存档（桌面版）
+
+“引导式存档”把 GarlicSaves 授权、PS5 配对和社区存档替换集中在一个页面。
+
+1. 打开**引导式存档**，登录 GarlicSaves，查找你的 PS5，并在需要时进行配对。
+2. 选择**从 PS5 读取游戏**，然后选择游戏及其主机用户。
+3. 在 Save DB 中有存档的游戏会优先显示。选择一个社区存档，或点击游戏旁的**导入我自己的存档**使用本地加密存档或 ZIP。**显示所有游戏**可为没有社区存档的游戏导入文件。
+4. 选择**备份并准备替换**。该游戏的原始存档文件和主机清单会下载到存档目录中 **Guided Backups** 下的单独文件夹，随后替换存档会为该 PS5 用户的账户加密。
+5. 备份和替换存档就绪后，选择**上传到 PS5**，并按照主机的数据传输提示操作。请保留原始备份，尤其是当主机要求在导入前删除现有存档时。
+
 ## iOS / iPadOS
 
-适用于 iPhone 和 iPad 的原生 PS5 存档管理应用。iOS 移植版最初由 [@jxzvyy](https://github.com/jxzvyy)（原 jxz4y）开发，作者现已回到 GitHub，并在 [jxzvyy/GarlicTransfer-iOS](https://github.com/jxzvyy/GarlicTransfer-iOS) 继续开发独立应用。下文介绍的版本由本仓库的 [`ios/`](ios/) 构建，并随每个 GarlicTransfer 版本一同发布。
+适用于 iPhone 和 iPad 的原生 PS5 存档管理应用。iOS 移植版最初由 [@jxzvyy](https://github.com/jxzvyy)（原 jxz4y）开发，作者已于 2026 年 12 月停止开发。该应用由本仓库的 [`ios/`](../ios/) 构建，并随每个 GarlicTransfer 版本一同发布。
 
 [![下载 IPA](https://img.shields.io/github/v/release/earthonion/GarlicTransfer?style=for-the-badge&label=Download%20IPA&logo=apple&color=007AFF)](https://github.com/earthonion/GarlicTransfer/releases/latest)
 [![报告问题](https://img.shields.io/badge/Report_an_Issue-GitHub-red?style=for-the-badge&logo=github)](https://github.com/earthonion/GarlicTransfer/issues/new)
 
 > [!WARNING]
-> 旧的源地址 `https://github.com/jxz4y/GarlicTransfer-iOS/releases/latest/download/sideload-source.json` 已失效：请从 SideStore、AltStore 或 Feather 中移除它，然后从本仓库的 Releases 安装 IPA，或关注新仓库 [jxzvyy/GarlicTransfer-iOS](https://github.com/jxzvyy/GarlicTransfer-iOS)。
+> 旧的源地址 `https://github.com/jxz4y/GarlicTransfer-iOS/releases/latest/download/sideload-source.json` 已失效：请从 SideStore、AltStore 或 Feather 中移除它，然后从本仓库的 Releases 安装 IPA。0.4.31 及更早版本的应用也在旧仓库中查找更新：请手动安装一次下一个版本，之后应用内更新即可恢复。
 
 ### 安装前准备
 
@@ -78,7 +88,7 @@ GarlicTransfer 是基于 Tauri v2（Rust 与 TypeScript）的 PS5 存档传输�
 > [!IMPORTANT]
 > 传输期间请保持应用开启，上传前务必备份存档。
 
-[iOS 源码与构建说明](ios/README.md)
+[iOS 源码与构建说明](../ios/README.md)
 
 ## 环境要求
 
@@ -132,14 +142,14 @@ sudo apt install policykit-1
 
 ## 配置与界面语言
 
-在应用中打开“设置”，点击“保存设置”即可创建 `config.ini`。此文件可能包含工作密钥，已被 Git 忽略。可参考 [config.example.ini](config.example.ini) 查看配置字段。
+在应用中打开“设置”，点击“保存设置”即可创建 `config.ini`。此文件可能包含工作密钥，已被 Git 忽略。可参考 [config.example.ini](../config.example.ini) 查看配置字段。
 
-“设置 → 语言”支持自动跟随系统、English、简体中文和 Português (Brasil)。保存新的语言后，设置窗口会重新加载。如果正在传输或编辑存档，请先完成操作，再次保存设置以应用语言。自动模式使用系统首选语言；没有匹配语言时使用英文。其他语言的接入方式见[翻译目录说明](src/locales/README.md)。
+“设置 → 语言”支持自动跟随系统、English、简体中文和 Português (Brasil)。保存新的语言后，设置窗口会重新加载。如果正在传输或编辑存档，请先完成操作，再次保存设置以应用语言。自动模式使用系统首选语言；没有匹配语言时使用英文。其他语言的接入方式见[翻译目录说明](../src/locales/README.md)。
 
 密钥服务有两种选择：
 
 - **志愿工作节点**：在设置中点击“授权本机应用”，使用自己的 GarlicSaves 账号批准请求。每次安装获得单独、可撤销的凭据，只能访问自己的任务。服务端必须支持 `ppr_derive`，对应的工作端实现需要 garlic-worker 1.1.7 或更新版本。
-- **本地服务**：关闭远程服务，填写已越狱 PS5 的 IPv4 地址。需要时，GarlicTransfer 会通过主机 9021 端口的载荷监听器部署 `poc/local_worker/garlic-local-worker.elf`。该辅助程序在 9022 端口提供传输密钥，在 9023 端口处理本地解密、加密和重新签名任务。配置说明见[本地工作端文档](poc/local_worker/README.md)。
+- **本地服务**：关闭远程服务，填写已越狱 PS5 的 IPv4 地址。需要时，GarlicTransfer 会通过主机 9021 端口的载荷监听器部署 `poc/local_worker/garlic-local-worker.elf`。该辅助程序在 9022 端口提供传输密钥，在 9023 端口处理本地解密、加密和重新签名任务。配置说明见[本地工作端文档](../poc/local_worker/README.md)。
 
 ### 为当前安装授权
 
@@ -182,7 +192,7 @@ dt_downloads/<主机 ID>/
 
 树形列表通过用户、游戏和条目精确匹配数据。仅改变选择时会保留已有行；刷新库存时会尽量恢复滚动位置、展开状态和焦点，并忽略过期的本地刷新结果。
 
-Spicy Garlic、Chill Onion、Onion、Green Onion 和 Evil Onion 使用共享布局。外部皮肤包含 `skin.json` 和 PNG 图片：点击侧栏的“打开”，复制皮肤文件夹后，再点击“重新加载”。Windows 外部皮肤位于 `GarlicTransfer.exe` 旁的 `Skins` 文件夹；Linux 和 macOS 位于应用用户数据目录的 `Skins` 文件夹。格式说明见 [SKINS.md](SKINS.md)。
+Spicy Garlic、Chill Onion、Onion、Green Onion 和 Evil Onion 使用共享布局。外部皮肤包含 `skin.json` 和 PNG 图片：点击侧栏的“打开”，复制皮肤文件夹后，再点击“重新加载”。Windows 外部皮肤位于 `GarlicTransfer.exe` 旁的 `Skins` 文件夹；Linux 和 macOS 位于应用用户数据目录的 `Skins` 文件夹。格式说明见 [SKINS.md](../SKINS.md)。
 
 ## 下载存档
 
@@ -214,7 +224,7 @@ Spicy Garlic、Chill Onion、Onion、Green Onion 和 Evil Onion 使用共享布�
 
 浏览当前主机配置中已下载的本地文件。“导出”将文件复制到选择的目录；“导入”会在备份确认后替换本地文件，并重新生成文件大小、SHA-256、GFP5 文件头和本地清单，以供下次上传使用。
 
-[macOS／PS5 14.22 实测报告](docs/macos-ps5-14.22-report.md)记录了已验证的后端工作流及其验证范围。
+[macOS／PS5 14.22 实测报告](../docs/macos-ps5-14.22-report.md)记录了已验证的后端工作流及其验证范围。
 
 ## 网页预览
 
@@ -233,4 +243,4 @@ npm test        # Rust、界面、Python 与本地工作端测试
 
 ## 游戏名称数据
 
-随程序提供的 PS4／PS5 游戏名称来自 [andshrew/PlayStation-Titles](https://github.com/andshrew/PlayStation-Titles)，使用 MIT 许可证。许可和来源信息见 [data/PlayStation-Titles-LICENSE.txt](data/PlayStation-Titles-LICENSE.txt)。
+随程序提供的 PS4／PS5 游戏名称来自 [andshrew/PlayStation-Titles](https://github.com/andshrew/PlayStation-Titles)，使用 MIT 许可证。许可和来源信息见 [data/PlayStation-Titles-LICENSE.txt](../data/PlayStation-Titles-LICENSE.txt)。

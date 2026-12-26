@@ -214,6 +214,48 @@ class ConsoleUploadTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing|incomplete"):
             create_console_metadata(self.output(), USER, self.handle, self.handle, entry_ids=[entry_id])
 
+    def test_guided_replaces_only_supplied_slots_and_restores_the_rest_from_backup(self):
+        for title, save_type in ((TITLE, "savedata_prospero"), ("CUSA12345", "savedata")):
+            ps4 = save_type == "savedata"
+            original = self.root / "library/Saves" / ACCOUNT / title
+            original.mkdir(parents=True)
+            before = {f"sdimg_SLOT{i}": f"original {i}".encode() for i in range(3)}
+            if ps4:
+                before.update({f"sdimg_SLOT{i}.bin": f"original key {i}".encode() for i in range(3)})
+            for name, content in before.items():
+                (original / name).write_bytes(content)
+
+            for indices in ((1,), (0, 2), (1, 3)):
+                with self.subTest(title=title, indices=indices):
+                    label = f"{title}-{''.join(map(str, indices))}"
+                    replacement = self.root / f"incoming-{label}"
+                    replacement.mkdir()
+                    expected = dict(before)
+                    for index in indices:
+                        image = f"slot{index}" if ps4 else f"sdimg_slot{index}"
+                        contents = f"replacement {index}".encode()
+                        (replacement / image).write_bytes(contents)
+                        expected[f"sdimg_SLOT{index}" if index < 3 else image] = contents
+                        if ps4:
+                            companion = f"{image}.bin"
+                            key = f"replacement key {index}".encode()
+                            (replacement / companion).write_bytes(key)
+                            expected[f"sdimg_SLOT{index}.bin" if index < 3 else companion] = key
+
+                    output = self.output(f"upload-{label}")
+                    subprocess.run([
+                        sys.executable, "-m", "poc.dt_metadata", "--output", str(output), "--user-id", USER,
+                        "--assets", str(original.parent.parent), "--console-manifest", str(self.handle),
+                        "--external-image", str(replacement), "--title-id", title, "--external-account-id", ACCOUNT,
+                        "--entry-id", str(stable_save_id(ACCOUNT, title, save_type)),
+                    ], check=True, capture_output=True)
+                    manifest = json.loads(output.with_suffix(".manifest.json").read_text())
+                    files = next(iter(manifest.values()))["files"]
+                    self.assertEqual({item["file"] for item in files}, set(expected))
+                    stage = output.parent / "assets/Saves" / USER / title
+                    self.assertEqual({item.name: item.read_bytes() for item in stage.iterdir()}, expected)
+                    self.assertEqual({item.name: item.read_bytes() for item in original.iterdir()}, before)
+
 
 if __name__ == "__main__":
     unittest.main()

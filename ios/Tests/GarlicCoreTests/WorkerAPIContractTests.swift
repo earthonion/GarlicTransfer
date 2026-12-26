@@ -223,6 +223,51 @@ final class WorkerAPIContractTests:XCTestCase {
         try await limits.checkSubmission(origin:origin,now:now.addingTimeInterval(60))
     }
 
+    func testSavedSubmissionCooldownIsBoundedAndExpires()async throws {
+        let limits=WorkerAPILimits(persistCooldowns:true)
+        let origin=URL(string:"https://cooldown-"+UUID().uuidString.lowercased()+".test")!
+        let name="GarlicSaves.cooldown.jobs."+origin.absoluteString
+        defer{UserDefaults.standard.removeObject(forKey:name)}
+        let now=Date(timeIntervalSince1970:2_000_000_000)
+        // A saved wait from a malformed header or an older build is discarded.
+        UserDefaults.standard.set(now.addingTimeInterval(57*365*86400).timeIntervalSince1970,forKey:name)
+        try await limits.checkSubmission(origin:origin,now:now)
+        XCTAssertNil(UserDefaults.standard.object(forKey:name))
+        let ignored=await limits.submissionCooldownRemaining(origin:origin,now:now)
+        XCTAssertEqual(ignored,0)
+        // Expired saves are removed too.
+        UserDefaults.standard.set(now.addingTimeInterval(-1).timeIntervalSince1970,forKey:name)
+        try await limits.checkSubmission(origin:origin,now:now)
+        XCTAssertNil(UserDefaults.standard.object(forKey:name))
+        // A new short 429 replaces a stale oversized wait.
+        UserDefaults.standard.set(now.addingTimeInterval(57*365*86400).timeIntervalSince1970,forKey:name)
+        let limited=await limits.throttleSubmission(origin:origin,retryAfter:"60",now:now)
+        XCTAssertEqual(limited.retryAfter,60,accuracy:0.01)
+        try await limits.checkSubmission(origin:origin,now:now.addingTimeInterval(60))
+    }
+
+    func testLongSubmissionCooldownIsBoundedPersistedShortAndCleared()async throws {
+        let first=WorkerAPILimits(persistCooldowns:true)
+        let origin=URL(string:"https://cooldown-"+UUID().uuidString.lowercased()+".test")!
+        let name="GarlicSaves.cooldown.jobs."+origin.absoluteString
+        defer{UserDefaults.standard.removeObject(forKey:name)}
+        let now=Date(timeIntervalSince1970:2_000_000_000)
+        let limited=await first.throttleSubmission(origin:origin,retryAfter:"999999999999",now:now)
+        XCTAssertEqual(limited.retryAfter,WorkerAPILimits.maxSavedCooldown,accuracy:0.01)
+        let saved=Date(timeIntervalSince1970:UserDefaults.standard.double(forKey:name))
+        XCTAssertEqual(saved.timeIntervalSince(now),WorkerAPILimits.maxSavedCooldown,accuracy:1)
+        // An app left open asks again within the same bound.
+        let sameRun=await first.submissionCooldownRemaining(origin:origin,now:now.addingTimeInterval(60))
+        XCTAssertEqual(sameRun,WorkerAPILimits.maxSavedCooldown-60,accuracy:1)
+        // After a restart the service is asked again within the saved bound.
+        let restarted=WorkerAPILimits(persistCooldowns:true)
+        let afterRestart=await restarted.submissionCooldownRemaining(origin:origin,now:now.addingTimeInterval(60))
+        XCTAssertEqual(afterRestart,WorkerAPILimits.maxSavedCooldown-60,accuracy:1)
+        try await restarted.checkSubmission(origin:origin,now:now.addingTimeInterval(WorkerAPILimits.maxSavedCooldown))
+        await restarted.clearSubmission(origin:origin)
+        XCTAssertNil(UserDefaults.standard.object(forKey:name))
+    }
+
     func testReplacementCredentialsRequireOriginalIdentityAndKnownJobs()throws {
         let old=Credentials(worker_key:"old",installation_id:"1",username:"owner")
         let same=Credentials(worker_key:"new",installation_id:"1",username:"owner")
@@ -763,6 +808,45 @@ final class WorkerAPIContractTests:XCTestCase {
             XCTFail("Expected shared cooldown before save preparation")
         } catch {XCTAssertTrue(error is WorkerSubmissionRateLimit)}
         XCTAssertEqual(posts.value,1)
+    }
+
+    func testSuccessfulSubmitClearsSharedCooldown()async throws {
+        let posts=RequestCounter()
+        let (worker,host)=client {request in
+            posts.add()
+            XCTAssertEqual(request.httpMethod,"POST")
+            XCTAssertEqual(request.url?.path,"/api/v1/jobs")
+            if posts.value==1 {return (429,["Retry-After":"1"],Data(#"{"error":"Daily limit of 50 jobs reached"}"#.utf8))}
+            return (201,[:],Data(#"{"job_id":"after-limit","job_token":"job-token"}"#.utf8))
+        }
+        defer{ContractURLProtocol.set(host,nil)}
+        let stored="GarlicSaves.cooldown.jobs.https://"+host
+        defer{UserDefaults.standard.removeObject(forKey:stored)}
+        let directory=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer{try? FileManager.default.removeItem(at:directory)}
+        let source=directory.appendingPathComponent("save.zip")
+        try Data("PK".utf8).write(to:source)
+        do {
+            _=try await worker.submit(operation:.decrypt,account:"",file:source,key:"dummy")
+            XCTFail("Expected rate limit")
+        } catch {XCTAssertTrue(error is WorkerSubmissionRateLimit)}
+        let limited=await worker.submissionCooldownRemaining()
+        XCTAssertGreaterThan(limited,0)
+        // Let the short cooldown run out, as the queue's wait would.
+        var waited=0
+        while waited<40 {
+            let left=await worker.submissionCooldownRemaining()
+            if left<=0 {break}
+            try await Task.sleep(nanoseconds:100_000_000)
+            waited+=1
+        }
+        let job=try await worker.submit(operation:.decrypt,account:"",file:source,key:"dummy")
+        XCTAssertEqual(job,Job(job_id:"after-limit",job_token:"job-token"))
+        let remaining=await worker.submissionCooldownRemaining()
+        XCTAssertEqual(remaining,0)
+        XCTAssertEqual(posts.value,2)
+        XCTAssertNil(UserDefaults.standard.object(forKey:stored))
     }
 
     func testHostedLogKeepsFilenameButNeverCredentials()async {

@@ -36,6 +36,19 @@ impl Order<'_> {
     }
 }
 
+/// How far a file is, four times a second at most.
+struct Steps<'a> { emit: Emit<'a>, phase: &'static str, total: u64, last: Option<Instant> }
+
+impl Steps<'_> {
+    fn at(&mut self, done: u64) {
+        let soon = self.last.is_some_and(|last| last.elapsed() < Duration::from_millis(250));
+        if !soon || done == self.total {
+            self.last = Some(Instant::now());
+            (self.emit)("progress", json!({ "phase": self.phase, "done": done, "total": self.total }));
+        }
+    }
+}
+
 pub struct Job { pub id: String, token: String }
 
 /// Work that must end in time: an hour, and more for a large save.
@@ -88,7 +101,7 @@ impl Server {
         emit("job", json!({ "jobId": job.id, "operation": order.operation }));
         self.follow(&job, &limit, emit)?;
         emit("status", json!({ "message": "Downloading the result…" }));
-        self.download(&job, output, &limit)?;
+        self.download(&job, output, &limit, emit)?;
         Ok(job.id)
     }
 
@@ -97,10 +110,11 @@ impl Server {
         // A large body is cut by the proxies in front of GarlicSaves.
         let mut uploads = Vec::new();
         if total > CHUNK {
-            let mut sent = 0;
+            let (mut sent, mut steps) = (0, Steps { emit, phase: "upload", total, last: None });
             for input in order.inputs {
                 uploads.push(self.upload(input, limit, &mut |size| {
                     sent += size;
+                    steps.at(sent);
                     emit("status", json!({ "message": format!("Uploading the save: {} of {} MB", sent / MIB, total.div_ceil(MIB)) }));
                 })?);
             }
@@ -230,7 +244,7 @@ impl Server {
         }
     }
 
-    fn download(&self, job: &Job, output: &Path, limit: &Limit) -> Result<()> {
+    fn download(&self, job: &Job, output: &Path, limit: &Limit, emit: Emit) -> Result<()> {
         let response = self.ask(limit, &format!("/api/v1/jobs/{}/result", job.id), "GET", &job.token, "", Body::Empty, 120)?;
         if !response.ok() {
             return Err(refusal(response));
@@ -240,7 +254,25 @@ impl Server {
         let temporary = folder.join(format!("{}.download-{}", files::name_of(output), files::uuid()));
         let mut file = files::create_private(&temporary)?;
         let expected: Option<u64> = response.header("content-length").parse().ok();
-        let result = limit.cancel.wait(move || Ok(std::io::copy(&mut response.reader(), &mut file)?)).and_then(|size| {
+        let (send, received) = std::sync::mpsc::channel();
+        let read = move || {
+            let (mut source, mut buffer, mut size) = (response.reader(), vec![0; 1 << 18], 0);
+            loop {
+                let count = source.read(&mut buffer)?;
+                if count == 0 {
+                    return Ok(size);
+                }
+                std::io::Write::write_all(&mut file, &buffer[..count])?;
+                size += count as u64;
+                let _ = send.send(size);
+            }
+        };
+        let result = std::thread::scope(|scope| {
+            let reading = scope.spawn(|| limit.cancel.wait(read));
+            let mut steps = Steps { emit, phase: "download", total: expected.unwrap_or(0), last: None };
+            received.iter().take_while(|_| !limit.cancel.stopped()).for_each(|size| steps.at(size));
+            reading.join().unwrap()
+        }).and_then(|size| {
             if size == 0 || expected.is_some_and(|expected| expected != size) {
                 bail!("GarlicSaves returned an empty result");
             }
@@ -298,12 +330,9 @@ fn answer(response: Response) -> Result {
     serde_json::from_str(&response.text(CHUNK)?).map_err(|_| Error::new(format!("GarlicSaves returned an invalid response (HTTP {status})")))
 }
 
-/// PS5 workers read the account in the byte order of param.sfo.
-pub fn worker_account(account: &str, platform: &str) -> String {
+/// GarlicSaves reads the account in the byte order of param.sfo.
+pub fn sfo_account(account: &str) -> String {
     let mut bytes = hex::decode(account).unwrap_or_default();
-    if platform != "ps5" {
-        return account.into();
-    }
     bytes.reverse();
     hex::encode(bytes)
 }
@@ -348,7 +377,7 @@ mod tests {
             lines.lock().unwrap().push(format!("{kind} {}", detail.key("message").text()));
         }).unwrap();
         assert_eq!((id.as_str(), files::read_text(folder.join("out.zip")).unwrap().as_str()), ("j1", "ZIP"));
-        assert_eq!(*lines.lock().unwrap(), ["job ", "log working", "status decrypt: done", "status Downloading the result…"]);
+        assert_eq!(*lines.lock().unwrap(), ["job ", "log working", "status decrypt: done", "status Downloading the result…", "progress "]);
         let requests = requests.join().unwrap();
         assert!(requests[0].contains("name=\"files\"; filename=\"save\"") && requests[0].contains("encrypted\r\n--") && requests[0].contains("include_sce_sys"));
         assert!(requests[1].to_lowercase().contains("x-job-token: t1"));
@@ -360,7 +389,7 @@ mod tests {
         let (server, _) = server(vec![(403, r#"{"error":"bad key"}"#)]);
         let order = Order { operation: "resign", platform: "ps4", account: "00".into(), inputs: &[] };
         assert_eq!(server.run(&order, Path::new("x"), &Cancel::default(), &|_, _| {}).unwrap_err().message, "GarlicSaves returned HTTP 403: bad key");
-        assert_eq!(worker_account("0011223344556677", "ps5"), "7766554433221100");
+        assert_eq!(sfo_account("0011223344556677"), "7766554433221100");
     }
 
     #[test]
@@ -371,7 +400,13 @@ mod tests {
             (200, r#"{"status":"done"}"#), (200, "ZIP")]);
         let lines = std::sync::Mutex::new(Vec::new());
         let order = Order { operation: "decrypt", platform: "ps5", account: String::new(), inputs: &[folder.join("save")] };
-        server.run(&order, &folder.join("out.zip"), &Cancel::default(), &|_, detail| lines.lock().unwrap().push(detail.key("message").string())).unwrap();
+        let steps = std::sync::Mutex::new(Vec::new());
+        server.run(&order, &folder.join("out.zip"), &Cancel::default(), &|kind, detail| {
+            if kind == "progress" { steps.lock().unwrap().push(detail) } else { lines.lock().unwrap().push(detail.key("message").string()) }
+        }).unwrap();
+        let steps = steps.into_inner().unwrap();
+        assert_eq!((steps[0]["phase"].text(), steps[0]["done"].as_u64()), ("upload", Some(CHUNK)));
+        assert_eq!(*steps.last().unwrap(), json!({ "phase": "download", "done": 3, "total": 3 }));
         assert_eq!(lines.lock().unwrap()[..2], ["Uploading the save: 10 of 11 MB", "Uploading the save: 10 of 11 MB"]);
         let requests = requests.join().unwrap();
         assert!(requests[0].contains("\"total_size\":10485765") && requests[4].contains("[\"u1\"]"));

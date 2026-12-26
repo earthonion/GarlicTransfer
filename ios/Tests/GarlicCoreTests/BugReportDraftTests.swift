@@ -14,7 +14,7 @@ final class BugReportDraftTests:XCTestCase {
         XCTAssertFalse(handoff.copyRequired)
         let components=try XCTUnwrap(URLComponents(url:handoff.url,resolvingAgainstBaseURL:false))
         XCTAssertEqual(components.host,"github.com")
-        XCTAssertEqual(components.path,"/jxz4y/GarlicTransfer-iOS/issues/new")
+        XCTAssertEqual(components.path,"/earthonion/GarlicTransfer/issues/new")
         XCTAssertEqual(components.queryItems?.first{$0.name=="body"}?.value,draft.issueBody)
     }
     func testShortReviewedLogsPrefillAllLines()throws {

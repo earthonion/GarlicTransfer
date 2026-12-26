@@ -212,6 +212,19 @@ public protocol QueueSubmissionEntry:Identifiable where ID == UUID {
 }
 
 public enum QueueSubmissionCheckpoint {
+    /// Validate before publishing entries or removing any result generations.
+    public static func restore<Entry:QueueSubmissionEntry>(_ entries:[Entry]?,receipt:Acceptance?)throws->(items:[Entry],needsCheckpoint:Bool) {
+        guard let entries else {
+            guard receipt == nil else {throw WorkerError.invalid("Accepted job receipt found without its queue.")}
+            return ([],false)
+        }
+        guard Set(entries.map(\.id)).count==entries.count else {
+            throw WorkerError.invalid("Duplicate queue entry identifiers.")
+        }
+        if let receipt,let recovered=try receipt.applying(to:entries) {return (recovered,true)}
+        return (entries,false)
+    }
+
     public struct Acceptance:Codable {
         public let ids:Set<UUID>
         public let job:Job

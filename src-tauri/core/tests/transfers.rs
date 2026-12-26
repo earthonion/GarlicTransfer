@@ -182,6 +182,16 @@ fn an_upload_follows_the_lines_of_the_ps5() {
     let (done, _, status) = upload("[tcp] connection from 192.168.1.20|[dt] command type 'power'|response complete cmd=0xb3|response complete cmd=0x94", json!([1]));
     assert_eq!(done, ["Save upload completed. The client may reboot to finish."]);
     assert!(status.contains(&"Save data sent. Waiting for the console to disconnect.".to_string()));
+    // B0 and 93 before the saves are only a handshake.
+    let (done, _, _) = upload("[cmd] response complete cmd=0xb0|[tcp] waiting for the next command connection on 1004|[tcp] connection from 192.168.1.20|\
+        [cmd] response complete cmd=0x93|[data] connection from 192.168.1.20|[cmd] response complete cmd=0xb3|[cmd] response complete cmd=0x94", json!([1]));
+    assert_eq!(done, ["Save upload completed. The client may reboot to finish."]);
+    // Both connections closed after the saves: over, 5 seconds later.
+    let (done, _, _) = upload("[data] response complete cmd=0xb3|[tcp] waiting for the next command connection on 1004|[data] connection closed", json!([1]));
+    assert_eq!(done, ["Save upload completed. The console closed the transfer session."]);
+    // The PS5 left before its question was answered.
+    let (done, error, _) = upload("[data] cmd=0xb3 sub=1 version=0x1 body=0|[data] session ended: connection closed after 0/24 bytes", json!([1]));
+    assert_eq!((done.len(), error.len()), (0, 1));
     let (_, error, _) = upload("[tcp] connection from 192.168.1.20|[cmd] session ended: closed", json!([1]));
     assert_eq!(error, ["The console closed the connection before any save data was sent. Please retry Data Transfer."]);
     let (_, error, _) = upload("x", json!([]));

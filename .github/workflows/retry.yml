@@ -2,7 +2,8 @@ name: Ask for a Mac again
 
 # GitHub sometimes finds no Mac for 15 minutes and gives the job up ("The job
 # was not acquired by Runner"). Nothing is wrong then: only the jobs that did
-# not pass start again, three attempts in all. Any other failure is left alone.
+# not pass start again, for about ten hours (40 attempts; GitHub allows 50).
+# Any other failure is left alone.
 on:
   workflow_run:
     workflows: [Build, Data Transfer identity checks]
@@ -14,7 +15,7 @@ permissions:
 
 jobs:
   retry:
-    if: ${{ github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 3 }}
+    if: ${{ github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 40 }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

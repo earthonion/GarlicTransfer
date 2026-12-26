@@ -113,7 +113,10 @@ object RootHelper {
      */
     fun allowLowPorts(): Boolean = setPortFloor(Ports.COMMAND_PORT)
 
-    fun restoreDefaultPortFloor(): Boolean = setPortFloor(1024)
+    /** The limit read with root: apps cannot read it themselves on most phones. */
+    fun readPortFloor(): Int? = runCatching {
+        Shell.cmd("cat $PORT_FLOOR").exec().out.firstOrNull()?.trim()?.toIntOrNull()
+    }.getOrNull()
 
     private const val PORT_FLOOR = "/proc/sys/net/ipv4/ip_unprivileged_port_start"
 
@@ -199,9 +202,10 @@ object RootHelper {
         return null
     }
 
-    fun closePorts(mode: PortMode?) {
+    /** Puts the phone back as it was: [floor] is the limit read before the ports were opened. */
+    fun closePorts(mode: PortMode?, floor: Int = 1024) {
         when (mode) {
-            PortMode.STOCK -> restoreDefaultPortFloor()
+            PortMode.STOCK -> setPortFloor(floor)
             PortMode.REDIRECT -> removeRedirect()
             null -> Unit
         }

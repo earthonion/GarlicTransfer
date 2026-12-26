@@ -999,7 +999,6 @@
 "Find a font" = "Buscar fuente";
 "Standalone iOS development" = "Desarrollo independiente para iOS";
 "Original project and contributors" = "Proyecto original y colaboradores";
-"Release distribution inspiration" = "Inspiración para la distribución";
 "Original GarlicTransfer icon · earthonion and contributors" = "Icono original de GarlicTransfer · earthonion y colaboradores";
 "EBT community skin · Native layout inspiration" = "Tema comunitario EBT · Inspiración del diseño nativo";
 "Sony, PlayStation and PS5 are trademarks of their respective owners. This is an unofficial project." = "Sony, PlayStation y PS5 son marcas de sus respectivos propietarios.\nEste proyecto no es oficial.";
@@ -1792,10 +1791,8 @@
 "No original PS5 backups" = "No hay copias originales de PS5";
 "Build %lld" = "Compilación %lld";
 
-"jxz4y repository" = "Repositorio de jxz4y";
 "earthonion repository" = "Repositorio de earthonion";
 
-"jxz4y repository (Recommended)" = "Repositorio de jxz4y (Recomendado)";
 
 "Recheck GitHub access" = "Volver a verificar el acceso a GitHub";
 "Manage your GitHub token in Settings → Updates." = "Gestiona tu token de GitHub en Ajustes → Actualizaciones.";
@@ -1814,3 +1811,12 @@
 "Live account API" = "API de cuenta real";
 "The live API test reads the authorized account only." = "La prueba de API solo consulta la cuenta autorizada.";
 "Free queue" = "Cola gratuita";
+
+// Saves kept in Files.
+"The public download has changed. Move its copy in Files first." = "La descarga ha cambiado. Primero mueve la copia en Archivos.";
+"Duplicate queue entry identifiers." = "Hay identificadores duplicados en la cola.";
+"Accepted job receipt found without its queue." = "Se encontró un comprobante de tarea aceptada sin su cola.";
+"GarlicSaves limit reached. Your saves are kept. Try again in {0} min." = "Límite de GarlicSaves alcanzado. Tus partidas se conservan. Inténtalo de nuevo en {0} min.";
+"Release distribution inspiration" = "Inspiración para la distribución";
+"Choose a nonempty file or ZIP up to 1 GiB." = "Elige un archivo o ZIP que no esté vacío, de hasta 1 GiB.";
+"GarlicTransfer" = "GarlicTransfer";

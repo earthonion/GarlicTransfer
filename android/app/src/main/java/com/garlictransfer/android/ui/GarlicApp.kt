@@ -84,7 +84,12 @@ fun GarlicApp(appViewModel: AppViewModel = viewModel()) {
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     stringResource(R.string.app_name),
-                                    style = MaterialTheme.typography.titleLarge,
+                                    // The back arrow leaves less room: the whole name still fits.
+                                    style = if (appViewModel.screen is Screen.Console || appViewModel.screen is Screen.Help) {
+                                        MaterialTheme.typography.titleMedium
+                                    } else {
+                                        MaterialTheme.typography.titleLarge
+                                    },
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 )
@@ -171,6 +176,11 @@ fun GarlicApp(appViewModel: AppViewModel = viewModel()) {
                     },
                     label = "screen",
                 ) { screen ->
+                    // Back goes to the previous page; only Discover leaves the app
+                    // (leaving it ends the PS5 session that is open).
+                    if (screen !is Screen.Discover && screen !is Screen.Help) {
+                        androidx.activity.compose.BackHandler(enabled = screen == appViewModel.screen, onBack = appViewModel::closeConsole)
+                    }
                     when (screen) {
                         is Screen.Discover -> DiscoverScreen(onOpenConsole = appViewModel::openConsole, onOpenHelp = appViewModel::openHelp)
                         is Screen.Console -> ConsoleScreen(screen.console)

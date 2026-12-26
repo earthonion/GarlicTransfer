@@ -82,7 +82,7 @@ struct LegalDocumentView:View {
 
     private func inline(_ value:String)->Text {
         // Relative references in the bundled policies point to repository documents.
-        let base=URL(string:"https://github.com/jxz4y/GarlicTransfer-iOS/blob/main/")
+        let base=URL(string:"https://github.com/earthonion/GarlicTransfer/blob/main/ios/")
         if let attributed=try? AttributedString(markdown:value,options:.init(interpretedSyntax:.inlineOnlyPreservingWhitespace),baseURL:base) {
             return Text(attributed)
         }
@@ -137,7 +137,7 @@ struct LegalDocumentView:View {
                     }
                 } else {
                     Text("Document unavailable. View the project repository.").font(.body)
-                    Link("GarlicTransfer iOS GitHub",destination:URL(string:"https://github.com/jxz4y/GarlicTransfer-iOS")!)
+                    Link("GarlicTransfer iOS GitHub",destination:URL(string:"https://github.com/earthonion/GarlicTransfer")!)
                 }
             }
             .padding(20)

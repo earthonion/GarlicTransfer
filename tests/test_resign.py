@@ -27,15 +27,15 @@ IDENTITY = (TITLE_ID, SOURCE_USER, "")
 
 
 class ResignTests(unittest.TestCase):
-    def test_worker_account_order_is_converted_only_at_the_ps5_submission(self):
+    def test_hosted_worker_account_order_is_converted_for_both_platforms(self):
         account = "0123456789ABCDEF"
         response = SimpleNamespace(stdout=b'{"job_id":"test-job"}')
-        for platform, expected in (("ps5", "efcdab8967452301"), ("ps4", "0123456789abcdef")):
+        for platform in ("ps4", "ps5"):
             with self.subTest(platform=platform), patch("poc.dt_resign._run_curl", return_value=response) as curl:
                 result = _multipart_resign_request("https://example.test", "key", account, platform, "save")
                 self.assertEqual(result, {"job_id": "test-job"})
                 fields = curl.call_args.args[0]
-                self.assertIn(f"account_id={expected}", fields)
+                self.assertIn("account_id=efcdab8967452301", fields)
                 self.assertIn(f"platform={platform}", fields)
         self.assertEqual(account, "0123456789ABCDEF")
 

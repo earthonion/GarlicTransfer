@@ -15,17 +15,21 @@ import androidx.core.app.ServiceCompat
 import com.garlictransfer.android.MainActivity
 import com.garlictransfer.android.R
 import com.garlictransfer.android.db.AndroidSqlDbFactory
+import com.garlictransfer.android.root.PortLease
 import com.garlictransfer.android.root.PortMode
 import com.garlictransfer.android.root.Ports
 import com.garlictransfer.android.root.RootHelper
+import com.garlictransfer.android.session.TransferLocks
 import com.garlictransfer.android.settings.AppSettings
 import com.garlictransfer.core.UploadConfig
 import com.garlictransfer.core.metadata.Metadata
 import com.garlictransfer.core.oracle.HtosDeriver
 import com.garlictransfer.core.source.UploadServer
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -46,6 +50,11 @@ class UploadService : Service() {
         private const val EXTRA_ENTRY_IDS = "entryIds"
         private const val CHANNEL_ID = "transfers"
         private const val NOTIFICATION_ID = 1007
+        const val PORT_HOLDER = "upload"
+
+        // Closing the server and the ports outlives the service: Android can
+        // destroy it before the work is done.
+        private val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         fun startIntent(context: Context, profileDir: File, userId: String, userName: String, entryIds: List<Long>): Intent =
             Intent(context, UploadService::class.java)
@@ -58,22 +67,31 @@ class UploadService : Service() {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var server: UploadServer? = null
+    // One clean-up for each start, whoever asks first (Stop, the end, Android).
+    private val stopping = AtomicBoolean(true)
+    @Volatile
+    private var lastStartId = 0
+    private var hosting: Job? = null
+    private val locks by lazy { TransferLocks(this, "upload", broadcasts = true) }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         if (intent == null || intent.action == ACTION_STOP) {
-            stopHosting()
+            if (!stopHosting()) stopSelfResult(startId)
             return START_NOT_STICKY
         }
         startForegroundNotification()
+        locks.acquire()
+        stopping.set(false)
+        hosting?.cancel()
         val profile = intent.getStringExtra(EXTRA_PROFILE).orEmpty()
         val userId = intent.getStringExtra(EXTRA_USER_ID).orEmpty()
         val userName = intent.getStringExtra(EXTRA_USER_NAME).orEmpty()
         val entryIds = intent.getLongArrayExtra(EXTRA_ENTRY_IDS)?.toList().orEmpty()
-        scope.launch { host(profile, userId, userName, entryIds) }
-        scope.launch {
+        hosting = scope.launch {
+            launch { host(profile, userId, userName, entryIds) }
             UploadController.state.collect { state ->
                 if (state is UploadState.Done || state is UploadState.Error) {
                     delay(400)
@@ -81,7 +99,8 @@ class UploadService : Service() {
                 }
             }
         }
-        return START_STICKY
+        // A killed upload cannot go on by itself: the PS5 starts over.
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -135,34 +154,38 @@ class UploadService : Service() {
                 useLocalPsk = false,
             )
             val deriver = if (settings.useRemoteOracle && settings.serverUrl.isNotBlank()) {
-                HtosDeriver(settings.serverUrl, settings.workerKey)
+                HtosDeriver(settings.serverUrl, settings.workerKey, onLog = UploadController::appendLog)
             } else {
                 null
             }
             val newServer = UploadServer(config, AndroidSqlDbFactory, UploadController.listener(), deriver)
-            server = newServer
+            if (stopping.get()) return
             UploadController.attach(newServer)
             newServer.start()
+            // Stopped while it was starting: nothing may stay open.
+            if (stopping.get()) UploadController.stopServer()
         } catch (failure: Exception) {
             UploadController.appendLog("Error: ${failure.message ?: failure.javaClass.simpleName}")
             UploadController.setState(UploadState.Error(failure.message ?: "the upload server failed to start"))
         }
     }
 
-    private fun stopHosting() {
-        val current = server
-        server = null
-        scope.launch {
-            if (current != null) {
-                UploadController.stopServer()
-            }
-            UploadController.portMode?.let { mode ->
-                UploadController.portMode = null
-                RootHelper.closePorts(mode)
-            }
+    /** False when nothing was left to stop. */
+    private fun stopHosting(): Boolean {
+        if (!stopping.compareAndSet(false, true)) return false
+        val app = applicationContext
+        cleanup.launch {
+            UploadController.stopServer()
+            UploadController.takePortMode()?.let { mode -> PortLease.close(app, mode) }
+            locks.release()
             ServiceCompat.stopForeground(this@UploadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            // Not when a new upload was started meanwhile.
+            stopSelfResult(lastStartId)
+            UploadController.stopped()
+            // Last: only now can another transfer open the ports.
+            PortLease.free(PORT_HOLDER)
         }
+        return true
     }
 
     private fun startForegroundNotification() {

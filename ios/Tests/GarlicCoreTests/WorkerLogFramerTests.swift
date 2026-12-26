@@ -16,6 +16,13 @@ final class WorkerLogFramerTests:XCTestCase {
         XCTAssertEqual(framer.append(Data(repeating:65,count:5000)),[])
         XCTAssertEqual(framer.append(Data("secret fragment\nvalid\n".utf8)),["valid"])
     }
+    func testLimitExcludesSplitCRLFButCountsEmbeddedCR(){
+        var framer=WorkerLogFramer()
+        let line=String(repeating:"a",count:4096)
+        XCTAssertEqual(framer.append(Data((line+"\r").utf8)),[])
+        XCTAssertEqual(framer.append(Data("\n".utf8)),[line])
+        XCTAssertEqual(framer.append(Data((line+"\rx\nnext\n").utf8)),["next"])
+    }
     func testIncompleteLineIsNotExposed(){
         var framer=WorkerLogFramer()
         XCTAssertEqual(framer.append(Data("workerKey=".utf8)),[])

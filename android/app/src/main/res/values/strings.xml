@@ -154,4 +154,8 @@
     <string name="settings_pair_wait">Pairing waits up to</string>
     <string name="settings_pair_wait_minutes">%1$d min</string>
     <string name="settings_pair_wait_hint">Pairing waits for your approval on the PS5 and for the GarlicSaves keys, which also wait in the queue. Raise it when the queue is long.</string>
+    <string name="log_empty">No activity yet.</string>
+    <string name="ports_busy">A transfer or a pairing already uses the PS5 ports. Wait for it to end, or stop it first.</string>
+    <string name="upload_state_done">Upload finished</string>
+    <string name="upload_state_error">Upload failed</string>
 </resources>

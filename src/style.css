@@ -1978,3 +1978,72 @@ body[data-layout="cmp"] .classic-library-tree.cmp-tree { display: none; }
   margin-top: 10px;
 }
 
+
+
+/* Guided Save follows the active skin, including third-party palettes. */
+body[data-ui-page="guided"] #cmpConnection,
+body[data-ui-page="guided"] #cmpUserPanel { display: none !important; }
+#guidedPage {
+  --guided-accent: var(--skin-accent, var(--primary));
+  --guided-edge: var(--skin-edge, var(--border));
+  --guided-selected: var(--skin-selected, var(--bg-status));
+  width: 100%;
+  max-width: 1120px;
+}
+.guided-header { margin-bottom: 24px; }
+.guided-header h2 { margin: 0 0 6px; font-size: clamp(26px, 4vw, 34px); letter-spacing: -.025em; }
+.guided-header p, #guidedPage .card-hint { color: var(--text-2); line-height: 1.5; }
+.guided-header p { margin: 0; }
+.guided-steps {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  list-style: none; margin: 22px 0 0; padding: 0; gap: 6px; max-width: 610px;
+}
+.guided-steps li { padding: 9px 6px 0; border-top: 2px solid var(--guided-edge); color: var(--text-2); font-size: 13px; }
+.guided-steps [aria-current="step"] { border-color: var(--guided-accent); color: var(--text); font-weight: 650; }
+.guided-flow { display: grid; gap: 16px; align-items: start; }
+#guidedPage .guided-card { margin: 0; padding: clamp(16px, 2.5vw, 24px); border-radius: 12px; }
+#guidedPage .guided-card h3 { margin: 0; color: var(--text); font-size: 17px; text-transform: none; letter-spacing: 0; }
+.guided-card-heading { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.guided-card-heading .card-hint { margin-bottom: 0; }
+.guided-card > .card-hint { margin-top: 12px; }
+.guided-card-actions { display: flex; justify-content: flex-end; margin-top: 16px; }
+.guided-card-actions:has(button[hidden]) { display: none; }
+.guided-empty { border: 1px dashed var(--guided-edge); border-radius: 8px; padding: 16px; margin: 14px 0 0; color: var(--text-2); }
+.guided-choices { display: grid; gap: 8px; margin-top: 14px; }
+.guided-choices:empty { display: none; }
+#guidedConsoles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+#guidedPage .guided-choice {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center;
+  gap: 5px; min-height: 58px; width: 100%; padding: 10px 14px;
+  border: 1px solid var(--guided-edge); border-radius: 8px;
+  background: var(--bg-input); color: var(--text);
+  text-align: left; white-space: normal;
+}
+#guidedPage .guided-choice:hover:not(:disabled) { border-color: var(--guided-accent); }
+#guidedPage .guided-choice.selected {
+  border-color: var(--guided-accent);
+  background: var(--guided-selected); color: var(--skin-selected-text, var(--text));
+  box-shadow: inset 3px 0 var(--guided-accent);
+}
+#guidedPage button:focus-visible { outline: 2px solid var(--skin-focus, var(--guided-accent)); outline-offset: 3px; }
+.guided-choice strong { overflow-wrap: anywhere; }
+.guided-choice span { font-size: 12px; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.guided-choice.selected span { color: inherit; opacity: .85; }
+.guided-paired span::before {
+  content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px;
+  vertical-align: 1px; border-radius: 50%; background: var(--success);
+}
+.guided-game-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.guided-game-row > button:last-child { white-space: nowrap; }
+.guided-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+#guidedStatus { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); }
+#guidedStatus:empty { display: none; }
+@media (min-width: 1180px) {
+  .guided-flow:has(#guidedMatches:not([hidden])) { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+}
+@media (max-width: 660px) {
+  .guided-game-row { grid-template-columns: minmax(0, 1fr); }
+  .guided-game-row > button:last-child { justify-self: start; }
+}
+/* One more page in the sidebar: the skin menu stays apart from the last button. */
+body[data-layout="cmp"] .sidebar .nav { padding-bottom: 10px; }
