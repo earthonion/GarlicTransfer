@@ -52,12 +52,12 @@ class PairingTest {
 
     private class PairRun(val thread: Thread, val error: AtomicReference<Throwable?>, val result: AtomicReference<File?>)
 
-    private fun runPair(options: PairingOptions, deriver: KeyDeriver = LocalPskDeriver(), listener: TransferListener? = null): PairRun {
+    private fun runPair(options: PairingOptions, deriver: KeyDeriver = LocalPskDeriver(), listener: TransferListener? = null, stop: Pairing.Stop = Pairing.Stop()): PairRun {
         val error = AtomicReference<Throwable?>()
         val result = AtomicReference<File?>()
         val thread = Thread({
             try {
-                result.set(Pairing.pair(options, deriver, listener))
+                result.set(Pairing.pair(options, deriver, listener, stop))
             } catch (t: Throwable) {
                 error.set(t)
             }
@@ -106,6 +106,35 @@ class PairingTest {
         val error = assertThrows(DtException::class.java) { Pairing.pair(opts, LocalPskDeriver(), events) }
         assertEquals("pairing timed out", error.message)
         assertTrue(events.snapshot().any { it is TransferEvent.Error })
+    }
+
+    // Cancel left the listener, and the ports opened with root, until the end of the wait.
+    @Test
+    fun `cancel closes the listener at once and frees the ports`() {
+        val options = options(duration = 1800)
+        val stop = Pairing.Stop()
+        val events = Events()
+        val run = runPair(options, listener = events, stop = stop)
+        Thread.sleep(300)
+        val started = System.nanoTime()
+        stop.stop()
+        run.thread.join(5_000)
+        assertFalse(run.thread.isAlive)
+        assertTrue((System.nanoTime() - started) / 1_000_000 < 3_000)
+        assertTrue(run.error.get() is Pairing.Stopped)
+        java.net.ServerSocket(options.commandPort).close()
+        DatagramSocket(options.discoveryPort).close()
+    }
+
+    @Test
+    fun `cancel also ends the wait for the keys`() {
+        val stop = Pairing.Stop()
+        val thread = Thread { runCatching { stop.sleep(600_000) } }.apply { start() }
+        Thread.sleep(200)
+        stop.stop()
+        thread.join(2_000)
+        assertFalse(thread.isAlive)
+        assertThrows(Pairing.Stopped::class.java) { stop.sleep(1) }
     }
 
     @Test

@@ -1,6 +1,5 @@
 package com.garlictransfer.android.session
 
-import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -9,10 +8,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
-import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.garlictransfer.android.MainActivity
@@ -34,7 +31,6 @@ class TransferKeepAlive : Service() {
         private const val CHANNEL_ID = "transfers"
         private const val NOTIFICATION_ID = 1008
         private const val EXTRA_TEXT = "text"
-        private const val MAX_HOLD_MS = 2 * 60 * 60 * 1000L
 
         /** Starts (or updates) the notification and the locks. */
         fun start(context: Context, text: String) {
@@ -48,48 +44,20 @@ class TransferKeepAlive : Service() {
         }
     }
 
-    private var wifiLock: WifiManager.WifiLock? = null
-    private var wakeLock: PowerManager.WakeLock? = null
+    private val locks by lazy { TransferLocks(this, "transfer", broadcasts = true) }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val text = intent?.getStringExtra(EXTRA_TEXT) ?: getString(R.string.keepalive_text)
         startForegroundNotification(text)
-        acquireLocks()
+        locks.acquire()
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        releaseLocks()
+        locks.release()
         super.onDestroy()
-    }
-
-    @SuppressLint("WakelockTimeout")
-    private fun acquireLocks() {
-        if (wifiLock == null) {
-            val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-            @Suppress("DEPRECATION")
-            val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
-            wifiLock = wifi?.createWifiLock(mode, "GarlicTransfer:transfer")?.apply {
-                setReferenceCounted(false)
-                runCatching { acquire() }
-            }
-        }
-        if (wakeLock == null) {
-            val power = getSystemService(Context.POWER_SERVICE) as? PowerManager
-            wakeLock = power?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GarlicTransfer:transfer")?.apply {
-                setReferenceCounted(false)
-                runCatching { acquire(MAX_HOLD_MS) }
-            }
-        }
-    }
-
-    private fun releaseLocks() {
-        wifiLock?.let { lock -> runCatching { if (lock.isHeld) lock.release() } }
-        wakeLock?.let { lock -> runCatching { if (lock.isHeld) lock.release() } }
-        wifiLock = null
-        wakeLock = null
     }
 
     private fun startForegroundNotification(text: String) {

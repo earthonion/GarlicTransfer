@@ -95,7 +95,7 @@ object Downloads {
             }
 
             val name = header.path.substringAfterLast('/')
-            if (name.isEmpty()) throw DtException("invalid source path: ${header.path}")
+            if (name.isEmpty() || name == "." || name == ".." || name == "manifest.json") throw DtException("invalid source path: ${header.path}")
             val keep = !packageOnly || header.path.endsWith(".pkg", ignoreCase = true)
             val destination = File(entryDir, name)
             val partial = File(entryDir, "$name.part")

@@ -14,6 +14,8 @@ data class AppSettings(
     val preferIpv6: Boolean = false,
     val systemVersion: String = "14200007",
     val rootNoticeHidden: Boolean = false,
+    /** What was chosen when the root message was hidden: with root, or the try without it. */
+    val uploadWithRoot: Boolean = true,
     val installationId: String = "",
     val authorizedUser: String = "",
     /** Session log: also show the technical lines (English), like Show technical details on PC. */
@@ -31,6 +33,7 @@ data class AppSettings(
         setProperty("preferIpv6", preferIpv6.toString())
         setProperty("systemVersion", systemVersion)
         setProperty("rootNoticeHidden", rootNoticeHidden.toString())
+        setProperty("uploadWithRoot", uploadWithRoot.toString())
         setProperty("installationId", installationId)
         setProperty("authorizedUser", authorizedUser)
         setProperty("showLogDetails", showLogDetails.toString())
@@ -55,11 +58,12 @@ data class AppSettings(
                 serverUrl = props.getProperty("serverUrl", "https://garlicsaves.com"),
                 workerKey = props.getProperty("workerKey", ""),
                 oracleHost = props.getProperty("oracleHost", "192.168.0.125"),
-                oraclePort = props.getProperty("oraclePort", "9022").toIntOrNull() ?: 9022,
+                oraclePort = props.getProperty("oraclePort", "9022").toIntOrNull()?.takeIf { it in 1..65535 } ?: 9022,
                 hardware = props.getProperty("hardware", "0").toIntOrNull() ?: 0,
                 preferIpv6 = props.getProperty("preferIpv6", "false").toBoolean(),
                 systemVersion = props.getProperty("systemVersion", "14200007"),
                 rootNoticeHidden = props.getProperty("rootNoticeHidden", "false").toBoolean(),
+                uploadWithRoot = props.getProperty("uploadWithRoot", "true").toBoolean(),
                 installationId = props.getProperty("installationId", ""),
                 authorizedUser = props.getProperty("authorizedUser", ""),
                 showLogDetails = props.getProperty("showLogDetails", "false").toBoolean(),

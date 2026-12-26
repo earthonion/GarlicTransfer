@@ -9,11 +9,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -27,10 +30,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.garlictransfer.core.EntryKind
+import com.garlictransfer.android.R
 
 fun formatBytes(size: Long): String {
     if (size < 0) return "?"
@@ -88,7 +94,7 @@ fun LogView(
     ) {
         if (logs.isEmpty()) {
             Text(
-                "No activity yet.",
+                stringResource(R.string.log_empty),
                 modifier = Modifier.padding(14.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -108,6 +114,18 @@ fun LogView(
                 }
             }
         }
+    }
+}
+
+/** To paste the log on Discord or in an issue. */
+@Composable
+fun CopyLogButton(lines: List<String>) {
+    if (lines.isEmpty()) return
+    val clipboard = LocalClipboardManager.current
+    TextButton(onClick = { clipboard.setText(AnnotatedString(lines.joinToString("\n"))) }) {
+        Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(R.string.log_copy))
     }
 }
 
@@ -141,28 +159,6 @@ fun ConfirmDialog(
         title = { Text(title) },
         text = { Text(body) },
         confirmButton = { TextButton(onClick = onConfirm) { Text(confirmLabel) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(androidx.compose.ui.res.stringResource(com.garlictransfer.android.R.string.cancel)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
-}
-
-@Composable
-fun KindChip(kind: EntryKind) {
-    val (label, color) = when (kind) {
-        EntryKind.SAVE -> "save" to MaterialTheme.colorScheme.tertiary
-        EntryKind.APP -> "app" to MaterialTheme.colorScheme.primary
-        EntryKind.PROFILE -> "profile" to MaterialTheme.colorScheme.secondary
-        EntryKind.MEDIA -> "media" to MaterialTheme.colorScheme.secondary
-        EntryKind.OTHER -> "other" to MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = color.copy(alpha = 0.14f),
-    ) {
-        Text(
-            label,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            style = MaterialTheme.typography.labelSmall,
-            color = color,
-        )
-    }
 }

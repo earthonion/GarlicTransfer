@@ -3,6 +3,8 @@ package com.garlictransfer.android.ui.screens
 import android.app.Application
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,7 +66,7 @@ import com.garlictransfer.android.session.IdentityChoice
 import com.garlictransfer.android.session.Profiles
 import com.garlictransfer.android.session.TransferKeepAlive
 import com.garlictransfer.android.settings.AppSettings
-import com.garlictransfer.android.ui.components.KindChip
+import com.garlictransfer.android.ui.components.CopyLogButton
 import com.garlictransfer.android.ui.components.LogView
 import com.garlictransfer.android.ui.components.SectionCard
 import com.garlictransfer.android.ui.components.formatBytes
@@ -78,10 +80,13 @@ import com.garlictransfer.core.oracle.HtosDeriver
 import com.garlictransfer.core.oracle.OracleDeriver
 import com.garlictransfer.core.pair.Pairing
 import com.garlictransfer.core.DtException
+import com.garlictransfer.android.root.PortLease
 import com.garlictransfer.android.root.PortMode
 import com.garlictransfer.android.root.Ports
 import com.garlictransfer.android.root.RootHelper
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -124,6 +129,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
 
     private var session: ConsoleSession? = null
     private var pairingJob: Job? = null
+    private var pairingStop: Pairing.Stop? = null
 
     private val listener = TransferListener { event ->
         when (event) {
@@ -155,7 +161,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
 
     fun attach(console: DiscoveredConsole) {
         if (ui.console?.hostId == console.hostId) return
-        pairingJob?.cancel()
+        pairingStop?.stop()
         session?.close()
         session = null
         val profileDir = Profiles.dir(getApplication(), console.hostId)
@@ -317,9 +323,18 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
             // GarlicTransfer Enhanced 0.5.5: Settings → pairing window (5 to 30 minutes).
             durationSec = settings.pairWaitMinutes * 60,
         )
+        // An upload uses the same ports: one of them at a time.
+        if (!PortLease.reserve(PAIRING_HOLDER)) {
+            update { it.copy(error = getApplication<Application>().getString(R.string.ports_busy)) }
+            return
+        }
+        val stop = Pairing.Stop()
+        pairingStop = stop
         update { it.copy(pairingActive = true, error = null) }
+        // The wait can last 30 minutes: the phone must not cut it when its screen turns off.
+        TransferKeepAlive.start(getApplication(), getApplication<Application>().getString(R.string.keepalive_browse))
         appendLog("[pair] pairing listener starting; select “GarlicTransfer Pairing” on the PS5")
-        pairingJob = viewModelScope.launch(Dispatchers.IO) {
+        pairingJob = pairingScope.launch {
             var portMode: PortMode? = null
             var options = baseOptions
             try {
@@ -332,7 +347,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
                         throw DtException(getApplication<Application>().getString(R.string.pair_needs_root))
                     }
                     // The stock ports, or iptables on kernels without ip_unprivileged_port_start.
-                    portMode = RootHelper.openPorts { appendLog(it) }
+                    portMode = PortLease.open(getApplication()) { appendLog(it) }
                         ?: throw DtException(getApplication<Application>().getString(R.string.root_open_failed))
                     if (portMode == PortMode.REDIRECT) {
                         options = baseOptions.copy(
@@ -345,13 +360,15 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
                     appendLog("[pair] root: ports 1004–1006 opened until pairing ends")
                 }
                 val deriver = if (settings.useRemoteOracle && settings.serverUrl.isNotBlank()) {
-                    HtosDeriver(settings.serverUrl, settings.workerKey, onLog = { appendLog(it) })
+                    HtosDeriver(settings.serverUrl, settings.workerKey, onLog = { appendLog(it) }, sleeper = stop::sleep)
                 } else {
                     OracleDeriver(settings.oracleHost, settings.oraclePort)
                 }
-                Pairing.pair(options, deriver, listener)
+                Pairing.pair(options, deriver, listener, stop)
                 appendLog("[pair] pairing saved for this PS5; return to its home screen, then browse saves")
                 update { it.copy(hasPairing = true) }
+            } catch (stopped: Pairing.Stopped) {
+                appendLog("[pair] cancelled")
             } catch (failure: Exception) {
                 val message = failure.message
                 // Pairing already wrote its own "Error: …" line: no second copy.
@@ -359,23 +376,30 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
                 appendFailureDetails(failure)
                 if (!message.isNullOrEmpty()) update { it.copy(error = message) }
             } finally {
-                RootHelper.closePorts(portMode)
+                PortLease.close(getApplication(), portMode)
+                PortLease.free(PAIRING_HOLDER)
+                TransferKeepAlive.stop(getApplication())
                 update { it.copy(pairingActive = false) }
             }
         }
     }
 
     fun cancelPairing() {
-        pairingJob?.cancel()
-        pairingJob = null
-        update { it.copy(pairingActive = false) }
-        appendLog("[pair] cancelled; the listener times out on its own")
+        // The listener closes now, and the ports with it (see startPairing).
+        pairingStop?.stop()
     }
 
     override fun onCleared() {
-        pairingJob?.cancel()
+        pairingStop?.stop()
         session?.close()
         super.onCleared()
+    }
+
+    private companion object {
+        const val PAIRING_HOLDER = "pairing"
+
+        // Not the scope of the screen: closing the app must still close the ports.
+        val pairingScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 
     private fun appendLog(line: String, detail: Boolean = false) {
@@ -388,6 +412,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ConsoleScreen(console: DiscoveredConsole, vm: ConsoleViewModel = viewModel()) {
     LaunchedEffect(console.hostId) { vm.attach(console) }
@@ -435,11 +460,12 @@ fun ConsoleScreen(console: DiscoveredConsole, vm: ConsoleViewModel = viewModel()
         }
         item {
             SectionCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                // Two lines when the title and the box do not fit on one.
+                FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(
                         stringResource(R.string.log_title),
                         style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.align(Alignment.CenterVertically),
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -451,15 +477,7 @@ fun ConsoleScreen(console: DiscoveredConsole, vm: ConsoleViewModel = viewModel()
                 }
                 val shown = visibleLog(ui.log, ui.showDetails)
                 LogView(shown, height = if (ui.showDetails) 360.dp else 240.dp)
-                if (shown.isNotEmpty()) {
-                    // To paste the log on Discord or in an issue.
-                    val clipboard = LocalClipboardManager.current
-                    TextButton(onClick = { clipboard.setText(AnnotatedString(shown.joinToString("\n"))) }) {
-                        Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.log_copy))
-                    }
-                }
+                CopyLogButton(shown)
             }
         }
     }
@@ -566,7 +584,7 @@ private fun IdentityOption(label: String, selected: Boolean, enabled: Boolean, o
             .selectable(selected = selected, enabled = enabled, onClick = onSelect),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RadioButton(selected = selected, onClick = if (enabled) onSelect else null, enabled = enabled)
+        RadioButton(selected = selected, onClick = onSelect, enabled = enabled)
         Text(
             label,
             modifier = Modifier.weight(1f),
@@ -590,6 +608,7 @@ private fun PowerCard() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EntriesCard(ui: ConsoleUiState, vm: ConsoleViewModel) {
     val interactive = ui.phase == ConsolePhase.Browsing
@@ -660,16 +679,13 @@ private fun EntriesCard(ui: ConsoleUiState, vm: ConsoleViewModel) {
         // Stacked: long translations of either label never squeeze the other.
         val saveIds = groups.saveIds
         val allSaves = saveIds.isNotEmpty() && ui.selected.containsAll(saveIds)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = vm::selectAll, enabled = interactive && saveIds.isNotEmpty(), modifier = Modifier.weight(1f)) {
-                Text(
-                    stringResource(if (allSaves) R.string.console_select_none else R.string.console_select_all_saves),
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
+        FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = vm::selectAll, enabled = interactive && saveIds.isNotEmpty()) {
+                Text(stringResource(if (allSaves) R.string.console_select_none else R.string.console_select_all_saves))
             }
             Text(
                 stringResource(R.string.console_selected_count, ui.selected.size, ui.entries.size),
+                modifier = Modifier.align(Alignment.CenterVertically).padding(horizontal = 12.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -721,7 +737,7 @@ private fun EntryRow(entry: SaveEntry, ui: ConsoleUiState, vm: ConsoleViewModel,
     ) {
         Checkbox(
             checked = entry.id in ui.selected,
-            onCheckedChange = if (interactive) ({ vm.toggleSelected(entry.id) }) else null,
+            onCheckedChange = { vm.toggleSelected(entry.id) },
             enabled = interactive,
         )
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -732,7 +748,6 @@ private fun EntryRow(entry: SaveEntry, ui: ConsoleUiState, vm: ConsoleViewModel,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (showKind) KindChip(entry.kind)
         if (entry.downloaded) {
             Spacer(Modifier.width(6.dp))
             Icon(

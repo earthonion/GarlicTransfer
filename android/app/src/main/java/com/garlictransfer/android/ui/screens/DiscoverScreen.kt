@@ -34,6 +34,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
@@ -64,7 +66,8 @@ class DiscoverViewModel(application: Application) : AndroidViewModel(application
         private set
 
     fun updateManualIp(value: String) {
-        ui = ui.copy(manualIp = value)
+        // Many number keyboards only have a comma (French, German, Spanish…).
+        ui = ui.copy(manualIp = value.replace(',', '.').filterNot(Char::isWhitespace))
     }
 
     /**
@@ -151,21 +154,35 @@ fun DiscoverScreen(onOpenConsole: (DiscoveredConsole) -> Unit, onOpenHelp: () ->
                         ),
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Large text or a small screen: the button goes under the field.
+                val stacked = LocalDensity.current.fontScale > 1.15f || LocalConfiguration.current.screenWidthDp < 340
+                val address: @Composable (Modifier) -> Unit = { modifier ->
                     OutlinedTextField(
                         value = ui.manualIp,
                         onValueChange = vm::updateManualIp,
-                        modifier = Modifier.weight(1f),
-                        label = { Text(stringResource(R.string.discover_manual_hint)) },
+                        modifier = modifier,
+                        label = { Text(stringResource(R.string.discover_manual_hint), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     )
+                }
+                val add: @Composable (Modifier) -> Unit = { modifier ->
                     Button(
                         onClick = { vm.discover(ui.manualIp) },
                         enabled = !ui.searching && ui.manualIp.isNotBlank(),
+                        modifier = modifier,
                     ) {
                         Text(stringResource(R.string.discover_manual_add))
+                    }
+                }
+                if (stacked) {
+                    address(Modifier.fillMaxWidth())
+                    add(Modifier.fillMaxWidth())
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        address(Modifier.weight(1f))
+                        add(Modifier)
                     }
                 }
             }

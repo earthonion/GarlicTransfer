@@ -47,7 +47,7 @@ object DeviceAuth {
         val userCode = created.optString("user_code")
         val uri = created.optString("verification_uri")
         if (deviceCode.isBlank() || userCode.isBlank() || uri.isBlank()) throw IllegalStateException("GarlicSaves returned an incomplete authorization request")
-        if (!uri.startsWith("https://", ignoreCase = true) && !uri.startsWith("http://", ignoreCase = true)) {
+        if (!uri.startsWith("https://", ignoreCase = true)) {
             throw IllegalStateException("GarlicSaves returned an unsafe authorization link")
         }
         val interval = maxOf(3000L, created.optLong("interval", 3) * 1000)

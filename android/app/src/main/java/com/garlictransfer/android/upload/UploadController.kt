@@ -75,6 +75,19 @@ object UploadController {
         rebootAuthenticated = false
     }
 
+    /** The way root opened the ports, given once: whoever takes it closes them. */
+    @Synchronized
+    fun takePortMode(): PortMode? {
+        val mode = portMode
+        portMode = null
+        return mode
+    }
+
+    /** Stopped by the user: the screen goes back to its first state. */
+    fun stopped() {
+        if (_state.value.isActive()) _state.value = UploadState.Idle
+    }
+
     fun setState(state: UploadState) {
         _state.value = state
     }

@@ -47,6 +47,42 @@ object Pairing {
     /** The PS5 left before its whole request arrived: listen again. */
     private class RequestLost(message: String) : Exception(message)
 
+    /** The pairing was cancelled by the user: not an error. */
+    class Stopped : DtException("Pairing cancelled.")
+
+    /** Closes the listener of a running pairing at once, from another thread. */
+    class Stop {
+        private val open = mutableListOf<AutoCloseable>()
+
+        @Volatile
+        var stopped = false
+            private set
+
+        fun stop() {
+            val closing = synchronized(open) {
+                stopped = true
+                open.toList().also { open.clear() }
+            }
+            closing.forEach { runCatching { it.close() } }
+        }
+
+        internal fun watch(resource: AutoCloseable) {
+            val late = synchronized(open) { if (!stopped) open.add(resource); stopped }
+            if (late) runCatching { resource.close() }
+        }
+
+        /** A wait that ends as soon as the pairing is cancelled. */
+        fun sleep(ms: Long) {
+            val until = System.nanoTime() + ms * 1_000_000L
+            while (true) {
+                if (stopped) throw Stopped()
+                val left = (until - System.nanoTime()) / 1_000_000L
+                if (left <= 0) return
+                Thread.sleep(left.coerceIn(1L, 200L))
+            }
+        }
+    }
+
     private const val HOST_ID = "020000000001"
     private const val HOST_NAME = "GarlicTransfer Pairing"
     private val HOST_ID_REGEX = Regex("[0-9a-fA-F]{12}")
@@ -55,7 +91,7 @@ object Pairing {
     private val random = SecureRandom()
 
     /** Runs the listener until pairing completes or the deadline passes; returns the prefix file. */
-    fun pair(options: PairingOptions, deriver: KeyDeriver, listener: TransferListener? = null): File {
+    fun pair(options: PairingOptions, deriver: KeyDeriver, listener: TransferListener? = null, stop: Stop = Stop()): File {
         val ps5 = parseIpv4(options.ps5Ip) ?: throw DtException("ps5Ip must be an IPv4 address from discovery")
         validate(options)
         val bindIp = options.bindIp ?: localIpv4For(options.ps5Ip)
@@ -63,6 +99,9 @@ object Pairing {
         val discovery = DatagramSocket(null)
         val reply = options.replyPort?.let { DatagramSocket(null) }
         val server = ServerSocket()
+        stop.watch(discovery)
+        reply?.let(stop::watch)
+        stop.watch(server)
         try {
             bindOrExplain(options.discoveryPort) { discovery.bind(InetSocketAddress("0.0.0.0", options.discoveryPort)) }
             options.replyPort?.let { port -> bindOrExplain(port) { reply?.bind(InetSocketAddress("0.0.0.0", port)) } }
@@ -75,6 +114,7 @@ object Pairing {
                 emit(listener, TransferEvent.Status("pairing", "Pairing listener ready. Select $HOST_NAME on the PS5."))
                 val dest = File(options.prefixPath)
                 while (true) {
+                    if (stop.stopped) throw Stopped()
                     val remainingMs = (deadlineNs - System.nanoTime()) / 1_000_000L
                     if (remainingMs <= 0) throw DtException("pairing timed out")
                     server.soTimeout = remainingMs.coerceIn(1L, 500L).toInt()
@@ -88,6 +128,7 @@ object Pairing {
                         runCatching { client.close() }
                         continue
                     }
+                    stop.watch(client)
                     try {
                         emit(listener, TransferEvent.Status("pairing", "PS5 connected; reading its Data Transfer request."))
                         val (prefix, observedHostId) = try {
@@ -114,24 +155,27 @@ object Pairing {
                 runCatching { reply?.close() }
                 discoveryThread.join(2000)
             }
-        } catch (e: SocketTimeoutException) {
-            val timeout = DtException("pairing timed out")
-            emit(listener, TransferEvent.Error(genericError(timeout)))
-            throw timeout
-        } catch (e: DtException) {
-            emit(listener, TransferEvent.Error(genericError(e)))
-            throw e
         } catch (e: Exception) {
-            // Say what went wrong ("Connection reset", "Network is unreachable"…)
-            // instead of the same "network error" every time.
-            val detail = e.message?.takeIf { it.isNotBlank() }?.let { DtException(it) }
-            val wrapped = DtException(genericError(detail), e)
-            emit(listener, TransferEvent.Error(genericError(detail)))
-            throw wrapped
+            // Closing the sockets makes every read or wait above fail: that is the cancel.
+            if (stop.stopped) throw Stopped()
+            throw failed(e, listener)
         } finally {
             runCatching { discovery.close() }
             runCatching { server.close() }
         }
+    }
+
+    /** Tells the listener what went wrong and gives the exception to throw. */
+    private fun failed(e: Exception, listener: TransferListener?): Exception {
+        val failure = when (e) {
+            is SocketTimeoutException -> DtException("pairing timed out")
+            is DtException -> e
+            // Say what went wrong ("Connection reset", "Network is unreachable"…)
+            // instead of the same "network error" every time.
+            else -> e.message?.takeIf { it.isNotBlank() }?.let { DtException(it) }
+        }
+        emit(listener, TransferEvent.Error(genericError(failure)))
+        return if (e is SocketTimeoutException || e is DtException) failure!! else DtException(genericError(failure), e)
     }
 
     /** Atomic, 0600 write of the 32-byte prefix. */
