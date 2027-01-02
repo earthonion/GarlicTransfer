@@ -70,7 +70,7 @@ test('the window shows the code, the PS5 text, the meaning and the steps, and co
   assert.equal(dialog.querySelector('h2').textContent, 'PS5 error');
   assert.equal(dialog.querySelector('.ps5-error-code').textContent, 'NW-102264');
   assert.match(dialog.querySelector('.ps5-error-screen').textContent, /On the PS5: Can't transfer data/);
-  assert.equal(dialog.querySelectorAll('.ps5-error-steps li').length, 3);
+  assert.equal(dialog.querySelectorAll('.ps5-error-steps li').length, 4);
   const [lookup, copy, ok] = dialog.querySelectorAll('.modal-actions button');
   assert.equal(lookup.textContent, 'Look up on GarlicSaves');
   lookup.click();

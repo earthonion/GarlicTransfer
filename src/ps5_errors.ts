@@ -65,6 +65,7 @@
       onPs5: 'Can\'t transfer data. (NW-102264-…)',
       description: 'The PS5 accepted the power button step, then closed the connection before asking for any save (connection closed after 0/24 bytes).',
       steps: [
+        'Start the same transfer again: after this error, the app changes the channel it offers to the PS5 by itself (IPv4 in place of IPv6).',
         'Let GarlicTransfer through the firewall of this PC (Garlic-Firewall-Helper on Windows), and keep the PC and the PS5 on the same network, without a VPN or a guest Wi-Fi.',
         'Re-sign the save for the Account ID of the PS5 user you send it to: a save re-signed for another account is refused.',
         'On the PS5, press OK, go back to the home screen, open Data Transfer again, then retry.',

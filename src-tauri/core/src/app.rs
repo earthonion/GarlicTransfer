@@ -132,6 +132,11 @@ impl App {
         std::thread::spawn(move || {
             if cfg!(target_os = "linux") {
                 app.check_python();
+            } else if !crate::process::ready(app.python.program()) {
+                app.say(&format!("[python] The Python of the app does not start: {}", app.python.program().display()));
+                app.host.ask(Question { kind: "warning", title: project::PRODUCT.into(), message: t("Python is not ready for transfers"),
+                    detail: t("The Python that comes with the app is missing or blocked. An antivirus may have removed it: allow the app there, then install it again."),
+                    cancel: String::new(), accept: "OK".into() });
             }
             std::thread::sleep(std::time::Duration::from_secs(3));
             let swept = app.temp.sweep();

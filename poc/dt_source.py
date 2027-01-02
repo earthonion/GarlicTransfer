@@ -391,6 +391,51 @@ def ipv4_command(sock):
     return local.version == 4 or getattr(local, "ipv4_mapped", None) is not None
 
 
+class DataChannel:
+    """What the power answer offered, and whether the PS5 then used it.
+
+    A hardware 3 console can accept the power step and still fail to reach the
+    IPv6 address it was given: a firewall or a Wi-Fi access point that drops
+    link-local traffic is enough. It then closes the command channel without
+    asking for a save (issue #128). A note next to the pairing of this console
+    makes the next transfer offer the other channel.
+    """
+
+    def __init__(self):
+        self.offered = None
+        self.used = False
+
+    @staticmethod
+    def note():
+        prefix = os.environ.get("DT_PAIRING_PREFIX")
+        return f"{prefix}.ipv4" if prefix else None
+
+    def prefers_ipv4(self):
+        note = self.note()
+        return bool(note) and os.path.exists(note)
+
+    def offer(self, ipv6):
+        self.offered, self.used = ("IPv6" if ipv6 else "IPv4"), False
+
+    def closed(self):
+        """The PS5 left: when it never opened the channel, try the other one next."""
+        offered, self.offered = self.offered, None
+        note = self.note()
+        if not offered or self.used or not note:
+            return
+        other = "IPv4" if offered == "IPv6" else "IPv6"
+        with suppress(OSError):
+            if other == "IPv4":
+                with open(note, "wb"):
+                    pass
+            else:
+                os.remove(note)
+            print(f"[compat] the PS5 did not open the {offered} data channel; the next transfer offers {other}", flush=True)
+
+
+CHANNEL = DataChannel()
+
+
 def power_data_address(sock, hardware, prepare_ipv6):
     """Data address and console-info format for a power request.
 
@@ -400,6 +445,10 @@ def power_data_address(sock, hardware, prepare_ipv6):
     over IPv6 the failure stands.
     """
     if hardware != 3:
+        return DATA_ADDRESS, False
+    if ipv4_command(sock) and CHANNEL.prefers_ipv4():
+        print("[compat] hardware 3: IPv4 data and legacy console info, as the IPv6 channel failed last time", flush=True)
+        CHANNEL.offer(ipv6=False)
         return DATA_ADDRESS, False
     try:
         address = local_link_local(sock)
@@ -412,6 +461,7 @@ def power_data_address(sock, hardware, prepare_ipv6):
         print(f"[compat] hardware 3 without IPv6 ({exc}); IPv4 data and legacy console info", flush=True)
         return DATA_ADDRESS, False
     print("[compat] hardware 3: extended console info and IPv6 data", flush=True)
+    CHANNEL.offer(ipv6=True)
     return address, True
 
 
@@ -542,6 +592,7 @@ def data_server(listener, oracle_host, oracle_port, session=None):
     session = session or UploadSession()
     while not session.stopped.is_set():
         client, address = listener.accept()
+        CHANNEL.used = True
         print(f"[data] connection from {address}", flush=True)
         with client:
             try:
@@ -736,6 +787,7 @@ def main():
             except (EOFError, OSError, ValueError) as exc:
                 if session.stopped.is_set():
                     break
+                CHANNEL.closed()
                 print(f"[cmd] session ended: {exc}", flush=True)
         print(f"[tcp] waiting for the next command connection on {args.port}", flush=True)
     listener.close()

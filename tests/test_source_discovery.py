@@ -1,3 +1,5 @@
+import os
+import tempfile
 import socket
 import struct
 import threading
@@ -324,6 +326,28 @@ class HardwareThreeFallbackTests(unittest.TestCase):
         with patch.object(dt_source, "local_link_local", return_value=dt_source.packed_address("fe80::1")):
             self.assertEqual(dt_source.power_data_address(sock, 3, fail), (dt_source.DATA_ADDRESS, False))
             self.assertEqual(dt_source.power_data_address(sock, 3, None), (dt_source.DATA_ADDRESS, False))
+
+    def test_a_channel_the_ps5_never_opened_is_changed_next_time(self):
+        sock = self.Sock(socket.AF_INET, "192.168.1.20")
+        address = dt_source.packed_address("fe80::1234")
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.dict(os.environ, {"DT_PAIRING_PREFIX": os.path.join(folder, "console.bin")}), \
+             patch.object(dt_source, "local_link_local", return_value=address), \
+             patch.object(dt_source, "CHANNEL", dt_source.DataChannel()):
+            offer = lambda: dt_source.power_data_address(sock, 3, lambda: None)
+            self.assertEqual(offer(), (address, True))
+            dt_source.CHANNEL.closed()
+            self.assertEqual(offer(), (dt_source.DATA_ADDRESS, False))
+            # IPv4 worked: it stays.
+            dt_source.CHANNEL.used = True
+            dt_source.CHANNEL.closed()
+            self.assertEqual(offer(), (dt_source.DATA_ADDRESS, False))
+            # IPv4 failed too: back to IPv6, never stuck.
+            dt_source.CHANNEL.closed()
+            self.assertEqual(offer(), (address, True))
+            # A command that came over IPv6 never falls to IPv4.
+            dt_source.CHANNEL.closed()
+            self.assertEqual(dt_source.power_data_address(self.Sock(socket.AF_INET6, "fe80::20"), 3, lambda: None), (address, True))
 
     def test_ipv6_command_socket_keeps_the_error(self):
         sock = self.Sock(socket.AF_INET6, "fe80::20")

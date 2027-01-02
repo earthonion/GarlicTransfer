@@ -64,24 +64,37 @@ pub fn run(command: &mut Command, timeout: Duration) -> std::io::Result<Output> 
 }
 
 /// The Python that runs the PS5 protocol: bundled on Windows and macOS.
+///
+/// Another Python is only used when it has what the protocol needs. The name
+/// "python" alone is not enough on Windows: it can be any Python of the PATH
+/// (issue #127, "No module named 'cryptography'").
 pub fn find_python(resources: &Path) -> PathBuf {
-    if cfg!(windows) {
-        let bundled = resources.join("python").join("python.exe");
-        return if bundled.exists() { bundled } else { "python".into() };
-    }
-    if cfg!(target_os = "macos") {
-        let folder = resources.join("python");
-        let bundled = [folder.join(crate::updates::arch()).join("bin/python3"), folder.join("bin/python3")];
-        let installed = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "python3", "python3.14", "python3.13",
-            "python3.12", "python3.11", "python3.10"].map(PathBuf::from);
-        let check = "import sys; assert sys.version_info >= (3, 10); import cryptography, psutil; \
-            from cryptography.hazmat.primitives import cmac; psutil.net_if_addrs()";
-        let usable = |python: &PathBuf| run(command(python).args(["-c", check]), Duration::from_secs(5)).is_ok_and(|output| output.status.success());
-        if let Some(python) = bundled.into_iter().filter(|python| python.exists()).chain(installed).find(usable) {
-            return python;
-        }
-    }
-    "python3".into()
+    let folder = resources.join("python");
+    let (bundled, installed): (Vec<PathBuf>, &[&str]) = if cfg!(windows) {
+        (vec![folder.join("python.exe")], &["python", "py"])
+    } else if cfg!(target_os = "macos") {
+        (vec![folder.join(crate::updates::arch()).join("bin/python3"), folder.join("bin/python3")],
+            &["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "python3", "python3.14", "python3.13", "python3.12", "python3.11", "python3.10"])
+    } else {
+        return "python3".into();
+    };
+    choose_python(bundled, installed.iter().map(PathBuf::from), ready)
+}
+
+/// The first Python that is ready, or the bundled one: its error then names
+/// the file that is missing, and nothing else of the PC runs in its place.
+fn choose_python(bundled: Vec<PathBuf>, installed: impl Iterator<Item = PathBuf>, ready: impl Fn(&PathBuf) -> bool) -> PathBuf {
+    let first = bundled[0].clone();
+    bundled.into_iter().filter(|python| python.exists()).chain(installed).find(ready).unwrap_or(first)
+}
+
+/// Whether this Python starts and has the modules of the PS5 protocol.
+pub fn ready(python: &PathBuf) -> bool {
+    let check = "import sys; assert sys.version_info >= (3, 10); import cryptography, psutil; \
+        from cryptography.hazmat.primitives import cmac; psutil.net_if_addrs()";
+    let mut command = command(python);
+    command.args(["-c", check]).env_remove("PYTHONHOME").env_remove("PYTHONPATH");
+    run(&mut command, Duration::from_secs(20)).is_ok_and(|output| output.status.success())
 }
 
 /// What is missing on Linux, where the Python of the system is used.
@@ -132,6 +145,21 @@ mod tests {
         assert_eq!(install_command("ID=\"opensuse-tumbleweed\"", &["python"]), "sudo zypper install python3");
         assert_eq!(install_command("ID=cachyos", &["python", "psutil"]), "sudo pacman -S python python-psutil");
         assert_eq!(install_command("", &["python"]), "python3 -m pip install --user cryptography psutil");
+    }
+
+    #[test]
+    fn another_python_is_used_only_when_it_is_ready() {
+        let folder = std::env::temp_dir().join(format!("gte-python-choice-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let bundled = folder.join("python.exe");
+        let installed = || ["python", "py"].map(PathBuf::from).into_iter();
+        let choose = |ready: fn(&PathBuf) -> bool| choose_python(vec![bundled.clone()], installed(), ready);
+        // Removed by an antivirus, and a Python without the modules in the PATH.
+        assert_eq!(choose(|_| false), bundled);
+        assert_eq!(choose(|python| python.ends_with("py")), PathBuf::from("py"));
+        std::fs::write(&bundled, "").unwrap();
+        assert_eq!(choose(|_| true), bundled);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[cfg(unix)]

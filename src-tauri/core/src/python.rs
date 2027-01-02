@@ -46,7 +46,7 @@ impl Python {
             command.env("TMP", folder).env("TEMP", folder).env("TMPDIR", folder);
         }
         command.current_dir(&self.work).env("PYTHONUTF8", "1").env("PYTHONPATH", &self.resources)
-            .env("PYTHONDONTWRITEBYTECODE", "1");
+            .env("PYTHONDONTWRITEBYTECODE", "1").env_remove("PYTHONHOME").env_remove("PYTHONSTARTUP");
     }
 
     pub fn module(&self, module: &str, args: &[&str]) -> Command {
